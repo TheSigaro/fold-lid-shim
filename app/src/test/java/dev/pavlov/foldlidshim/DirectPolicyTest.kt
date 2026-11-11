@@ -50,4 +50,15 @@ class DirectPolicyTest {
         assertEquals(false, DirectPolicy.applied(false, true, false, false))
     }
 
+    @Test fun pendingCancelIsAbandonedOnlyWhenClosedDecisionNeedsNoCancellation() {
+        for (own in listOf(null, 0)) assertEquals(true, DirectPolicy.abandonCancel(true, own, false, false))
+        // Folding with the own OPENED request is the very reason for that cancellation.
+        assertEquals(false, DirectPolicy.abandonCancel(true, 3, false, false))
+        for (own in listOf(null, 0, 3)) {
+            assertEquals(false, DirectPolicy.abandonCancel(false, own, false, false))
+            assertEquals(false, DirectPolicy.abandonCancel(true, own, true, false))
+            assertEquals(false, DirectPolicy.abandonCancel(true, own, false, true))
+        }
+    }
+
 }

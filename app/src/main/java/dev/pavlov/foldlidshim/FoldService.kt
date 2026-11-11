@@ -220,8 +220,8 @@ class FoldService : Service() {
         // binder call must either complete first or never execute.
         if ((opening && pendingAction == StateActivity.ACTION_CLOSED) ||
             (desiredClosed && pendingAction == StateActivity.ACTION_OPENED)) clearPendingAction()
-        if (desiredClosed && pendingAction == StateActivity.ACTION_OPEN &&
-            !stopAfterCancel && !recoveryPending) {
+        if (pendingAction == StateActivity.ACTION_OPEN && DirectPolicy.abandonCancel(desiredClosed,
+                DirectStateController.requestedState, stopAfterCancel, recoveryPending)) {
             val id = pendingId
             if (id != null && StateActivity.abandonAction(id, relock = pendingStartedAsleep)) {
                 handler.removeCallbacks(pendingTimeout)

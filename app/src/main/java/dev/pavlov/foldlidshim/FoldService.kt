@@ -273,7 +273,7 @@ class FoldService : Service() {
             return
         }
         cancelRetry.due(SystemClock.elapsedRealtime(), false, false)
-        if (stopAfterCancel && !needsCancel) { stopSelf(); return }
+        if (stopAfterCancel && !needsCancel) { stopSelfLogged("released"); return }
 
         if (plan.action == OverridePlanner.Action.NONE) plan.log?.let { Timeline.event(it) }
         if (pendingAction != null || stopAfterCancel) return
@@ -373,7 +373,7 @@ class FoldService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Timeline.event("service start nullIntent=${intent == null}")
+        Timeline.event("service start nullIntent=${intent == null} action=${intent?.action} enabled=${Prefs.isEnabled(this)}")
         if (Prefs.restartBlocked(this) || (intent == null && Prefs.recordRestart(this, System.currentTimeMillis()))) {
             ShimState.lastCallbackResult = RestartGuard.MESSAGE
             Timeline.event(RestartGuard.MESSAGE)
@@ -382,7 +382,7 @@ class FoldService : Service() {
                 stopAfterCancel = true
                 if (lastAngle == null) lastAngle = Prefs.openDeg(this)
                 evaluateDirect()
-                if (!DirectStateController.hasRequest && pendingAction == null) stopSelf()
+                if (!DirectStateController.hasRequest && pendingAction == null) stopSelfLogged("guard")
             }
             return START_NOT_STICKY
         }
@@ -392,7 +392,7 @@ class FoldService : Service() {
                 stopAfterCancel = true
                 if (lastAngle == null) lastAngle = Prefs.openDeg(this)
                 evaluateDirect()
-                if (!DirectStateController.hasRequest && pendingAction == null) stopSelf()
+                if (!DirectStateController.hasRequest && pendingAction == null) stopSelfLogged("disabled")
             }
             return START_NOT_STICKY
         }
@@ -432,7 +432,18 @@ class FoldService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Handler thread only. One record per service instance: evaluation can repeat before onDestroy.
+    private var stopLogged = false
+    private fun stopSelfLogged(reason: String) {
+        if (!stopLogged) {
+            stopLogged = true
+            Timeline.event("service stopSelf reason=$reason")
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        Timeline.event("service onDestroy enabled=${Prefs.isEnabled(this)} hasRequest=${DirectStateController.hasRequest}")
         stopping = true
         unregisterReceiver(screenReceiver)
         DirectStateController.onCanceled = null

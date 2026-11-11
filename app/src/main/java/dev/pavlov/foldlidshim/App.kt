@@ -11,5 +11,7 @@ class App : Application() {
         } catch (_: Exception) {
         }
         Timeline.init(this)
+        // Shows in the journal when the process was restarted and what came up after it.
+        Timeline.event("process start pid=${android.os.Process.myPid()}")
     }
 }

@@ -49,6 +49,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     private val serviceToggleListener = CompoundButton.OnCheckedChangeListener { _, checked ->
+        Timeline.event("service switch enabled=$checked")
         Prefs.setEnabled(this, checked)
         if (checked) FoldService.start(this) else FoldService.stop(this)
     }

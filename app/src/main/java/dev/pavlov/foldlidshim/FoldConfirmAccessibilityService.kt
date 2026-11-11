@@ -73,15 +73,18 @@ class FoldConfirmAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Timeline.event("accessibility connected")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (instance === this) instance = null
+        Timeline.event("accessibility unbound")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        Timeline.event("accessibility destroyed")
         super.onDestroy()
     }
 

@@ -197,6 +197,19 @@ error=...` добавляется ` applied=true`, ошибка в статус 
 
 Для датчика дополнительно пишутся timestampNs из SensorEvent, receivedNs на входе обработчика и angle. Датчик логируется только при смене желаемого состояния или пересечении close/open/early, маска zone: бит 1 - <=close, бит 2 - >=open, бит 4 - <=early. Есть решения CLOSED/CANCEL, `lid stuck closed: request OPENED`, `system already CLOSED, no request`, `closed while asleep: waiting for system`, `closed while asleep: request CLOSED`, `opening unconfirmed: waiting`, `system left CLOSED, decision reset`, `open abandoned: closed again`, `open abandoned asleep: relock`, `timer late name=<magnet или action> lateMs=N`, окончание ` applied=true` у `activity result`, `relock after closed`, `lock unavailable`, `OPENED refused: <класс и сообщение>`, `base state=N`, `requestState send state=N generation=N flags=2`, startActivity, onCreate, фокус, отправка request/cancel, activated/suspended/canceled, исключения, обнаружение диалога и клик, DeviceStateCallback, создание/перезапуск службы и предохранитель. Эти же ключевые события остаются в logcat.
 
+Запуск и остановка пишутся отдельными строками:
+
+- `process start pid=N`: старт процесса приложения;
+- `boot receiver action=<BOOT_COMPLETED или MY_PACKAGE_REPLACED> enabled=<true или false>`: приёмник загрузки и состояние переключателя, при `enabled=false` служба не запускается;
+- `boot receiver start failed: <класс>: <сообщение>`: система отклонила запуск службы;
+- `service onCreate` и `service start nullIntent=<true или false> action=<null, stop или reload> enabled=<true или false>`: `nullIntent=true` означает перезапуск системой после гибели процесса;
+- `service stopSelf reason=<released, guard или disabled>`: released - остановка запрошена и свой запрос снят, guard - сработал предохранитель перезапусков, disabled - служба запущена при выключенном переключателе;
+- `service onDestroy enabled=<true или false> hasRequest=<true или false>`;
+- `service switch enabled=<true или false>`: переключатель службы на главном экране;
+- `device state callback registered`, `accessibility connected`, `accessibility unbound`, `accessibility destroyed`.
+
+Если после перезагрузки в журнале нет `service onCreate`, причину показывает строка `boot receiver`: `enabled=false` значит, что переключатель был выключен (его выключает и предохранитель перезапусков), а отсутствие строки значит, что приёмник не вызывался.
+
 Запись идёт вне пути запроса, одним временным IO-потоком, который завершается после 5 секунд простоя. Очередь ограничена 64 записями; при экстремальном переполнении новые записи могут быть отброшены. При внезапной смерти процесса последние ещё не записанные события могут потеряться.
 
 ```sh

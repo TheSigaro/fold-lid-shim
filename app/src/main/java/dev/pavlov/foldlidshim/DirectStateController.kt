@@ -381,7 +381,7 @@ object DirectStateController {
             ).invoke(manager, executor, callback)
             stateCallback = callback
             stateCallbackRegistered = true
-            Log.i(Config.TAG, "DeviceStateCallback registered")
+            Timeline.event("device state callback registered")
         } catch (e: NoSuchMethodException) {
             Log.i(Config.TAG, "registerCallback not available on this DeviceStateManager")
         } catch (e: Exception) {

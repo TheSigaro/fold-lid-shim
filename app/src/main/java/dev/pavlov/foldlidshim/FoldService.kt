@@ -65,7 +65,8 @@ class FoldService : Service() {
     }
     private var realHingeAngle: Float? = null
     private var realHingeNs = Long.MIN_VALUE
-    private val magnetWatchdog = Runnable {
+    private var magnetDeadlineMs = 0L
+    private val magnetVerdict = Runnable {
         magnetPreview.expire(SystemClock.elapsedRealtimeNanos())?.let { p ->
             val event = "magnet ${if (p.closed) "closing" else "opening"} false"
             Timeline.event(event)
@@ -75,6 +76,21 @@ class FoldService : Service() {
             evaluate()
             publish(force = true)
         }
+    }
+
+    private val magnetWatchdog = Runnable {
+        logTimerLate("magnet", magnetDeadlineMs)
+        handler.postDelayed(magnetVerdict, TIMER_SETTLE_MS)
+    }
+
+    private fun clearMagnetWatchdog() {
+        handler.removeCallbacks(magnetWatchdog)
+        handler.removeCallbacks(magnetVerdict)
+    }
+
+    private fun logTimerLate(name: String, deadline: Long) {
+        val lateMs = SystemClock.elapsedRealtime() - deadline
+        if (lateMs >= 200L) Timeline.event("timer late name=$name lateMs=$lateMs")
     }
 
     private fun onMagnet(closed: Boolean, tNs: Long, score: Double) {
@@ -108,8 +124,10 @@ class FoldService : Service() {
         val event = "magnet ${if (closed) "closing" else "opening"} timestampNs=$tNs score=$score"
         Timeline.event(event)
         ShimState.magnetEvent = event
-        handler.removeCallbacks(magnetWatchdog)
-        handler.postDelayed(magnetWatchdog, ((tNs + magnetPreview.timeoutNs(closed) - now + 999_999L) / 1_000_000L).coerceAtLeast(1))
+        clearMagnetWatchdog()
+        val delayMs = ((tNs + magnetPreview.timeoutNs(closed) - now + 999_999L) / 1_000_000L).coerceAtLeast(1)
+        magnetDeadlineMs = SystemClock.elapsedRealtime() + delayMs
+        handler.postDelayed(magnetWatchdog, delayMs)
         evaluate()
         publish(force = true)
     }
@@ -121,7 +139,7 @@ class FoldService : Service() {
         realHingeNs = tNs
         magnetSensors?.hinge(tNs, angle)
         magnetPreview.contradict(tNs, angle)?.let {
-            handler.removeCallbacks(magnetWatchdog)
+            clearMagnetWatchdog()
             Timeline.event("magnet closing false reason=hinge180 timestampNs=$tNs")
             ShimState.magnetEvent = "magnet closing false reason=hinge180"
             ShimState.magnetFalseCount = magnetPreview.falseCount
@@ -129,7 +147,7 @@ class FoldService : Service() {
         }
         val pending = magnetPreview.pending
         magnetPreview.hinge(tNs, angle)?.let { lead ->
-            handler.removeCallbacks(magnetWatchdog)
+            clearMagnetWatchdog()
             val event = "magnet ${if (pending?.closed == true) "closing" else "opening"} confirmed leadMs=$lead timestampNs=$tNs"
             Timeline.event(event)
             ShimState.magnetEvent = event
@@ -153,6 +171,8 @@ class FoldService : Service() {
     // Track pending StateActivity action to handle its result properly
     private var pendingAction: String? = null
     private var pendingId: String? = null
+    private var pendingStartedAsleep = false
+    private var actionDeadlineMs = 0L
     @Volatile private var stopping = false
     private var directReady = false
     private var motion = DirectMotion()
@@ -200,6 +220,18 @@ class FoldService : Service() {
         // binder call must either complete first or never execute.
         if ((opening && pendingAction == StateActivity.ACTION_CLOSED) ||
             (desiredClosed && pendingAction == StateActivity.ACTION_OPENED)) clearPendingAction()
+        if (desiredClosed && pendingAction == StateActivity.ACTION_OPEN &&
+            !stopAfterCancel && !recoveryPending) {
+            val id = pendingId
+            if (id != null && StateActivity.abandonAction(id, relock = pendingStartedAsleep)) {
+                handler.removeCallbacks(pendingTimeout)
+                handler.removeCallbacks(pendingTimeoutVerdict)
+                pendingAction = null
+                pendingId = null
+                pendingStartedAsleep = false
+                Timeline.event("open abandoned: closed again")
+            }
+        }
         val owns = DirectStateController.hasRequest
         if (recoveryNeeded && ShimState.directCurrentState != null &&
             (owns || ShimState.directCurrentState != 0 || angle >= open)) {
@@ -260,8 +292,12 @@ class FoldService : Service() {
         }
     }
 
-    private val pendingTimeout = Runnable {
+    private val pendingTimeoutVerdict = Runnable {
         completeDirectAction(false, "direct action timeout after 3000ms")
+    }
+    private val pendingTimeout = Runnable {
+        logTimerLate("action", actionDeadlineMs)
+        handler.postDelayed(pendingTimeoutVerdict, TIMER_SETTLE_MS)
     }
     private val stateListener = Runnable {
         handler.post {
@@ -381,7 +417,7 @@ class FoldService : Service() {
 
     private fun handleReload() {
         magnetPreview.clear()
-        handler.removeCallbacks(magnetWatchdog)
+        clearMagnetWatchdog()
         magnetSensors?.detector?.resetWindow()
         magnetSensors?.reload()
         val source = Prefs.angleSource(this)
@@ -485,6 +521,8 @@ class FoldService : Service() {
     private fun clearPendingAction() {
         pendingId?.let { StateActivity.abandonAction(it) }
         handler.removeCallbacks(pendingTimeout)
+        handler.removeCallbacks(pendingTimeoutVerdict)
+        pendingStartedAsleep = false
         pendingAction = null
         pendingId = null
     }
@@ -507,16 +545,17 @@ class FoldService : Service() {
         val closed = action == StateActivity.ACTION_CLOSED
         // A request can have executed just before its activity result times out.
         // hasRequest means accepted (possibly suspended), and still needs cancellation.
-        val applied = success || (closed && DirectStateController.hasRequest)
         val wasRecovery = !closed && recoveryPending
+        val applied = DirectPolicy.applied(success, closed, DirectStateController.hasRequest, recovery = wasRecovery)
         if (closed && !applied && (magnetPreview.desiredClosed ?: motion.closed)) motion.failed()
         if (!closed && recoveryPending) {
             recoveryPending = false // A dead owner's request has no callback here; recover once.
             if (!success) ShimState.lastCallbackResult = "Не удалось снять оставшийся запрос: ${error.orEmpty()}"
         }
-        Timeline.event("activity result closed=$closed success=$success error=$error")
+        Timeline.event("activity result closed=$closed success=$success error=$error" +
+            if (applied != success) " applied=true" else "")
 
-        if (!success) {
+        if (!applied) {
             ShimState.lastCallbackResult = if (wasRecovery)
                 "Не удалось снять оставшийся запрос: ${error ?: "direct action failed"}"
                 else error ?: "direct action failed"
@@ -538,6 +577,7 @@ class FoldService : Service() {
         val id = UUID.randomUUID().toString()
         pendingAction = action
         pendingId = id
+        pendingStartedAsleep = !power.isInteractive
         StateActivity.registerAction(id)
         val receiver = object : ResultReceiver(handler) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
@@ -550,6 +590,7 @@ class FoldService : Service() {
                 )
             }
         }
+        actionDeadlineMs = SystemClock.elapsedRealtime() + DIRECT_TIMEOUT_MS
         handler.postDelayed(pendingTimeout, DIRECT_TIMEOUT_MS)
         try {
             Timeline.event("startActivity action=$pendingAction id=$id")
@@ -616,6 +657,7 @@ class FoldService : Service() {
         private const val CHANNEL_ID = "hinge_state_min"
         private const val NOTIF_ID = 1
         private const val DIRECT_TIMEOUT_MS = 3000L
+        private const val TIMER_SETTLE_MS = 150L
         const val ACTION_RELOAD = "reload"
         const val ACTION_STOP = "stop"
 

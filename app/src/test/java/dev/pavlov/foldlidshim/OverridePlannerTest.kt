@@ -245,4 +245,115 @@ class OverridePlannerTest {
             p.plan(true, 3, null, true, 400, closedEvidenceMs = 0).log)
     }
 
+    @Test fun closingAfterOwnCancellationSurvivesBothSystemObservationOrders() {
+        for (system in 1..3) for (interactive in listOf(false, true)) {
+            val outcomes = mutableListOf<List<OverridePlanner.Decision>>()
+            for (intermediateClosed in listOf(false, true)) {
+                val p = OverridePlanner()
+                val decisions = mutableListOf<OverridePlanner.Decision>()
+                decisions += p.plan(true, null, 0, interactive, 0)
+                val cancel = p.plan(false, null, 0, interactive, 100, openConfirmed = true)
+                assertEquals(CANCEL, cancel.action)
+                decisions += cancel
+                val waitingForCancel = p.plan(true, null, 0, interactive, 300, closedEvidenceMs = 300)
+                assertEquals(NONE, waitingForCancel.action)
+                decisions += waitingForCancel
+                if (intermediateClosed) {
+                    assertFalse(p.observeSystem(0, null, 450))
+                    val alreadyClosed = p.plan(true, 0, null, interactive, 450, closedEvidenceMs = 300)
+                    assertEquals(NONE, alreadyClosed.action)
+                    decisions += alreadyClosed
+                }
+                assertFalse(p.observeSystem(system, null, 455))
+                assertFalse(p.observeSystem(system, null, 455))
+                val close = p.plan(true, system, null, interactive, 455, closedEvidenceMs = 300)
+                decisions += close
+                val outcome = mutableListOf(close)
+                if (interactive) {
+                    assertEquals(REQUEST_CLOSED, close.action)
+                } else {
+                    assertEquals(NONE, close.action)
+                    assertEquals("closed while asleep: waiting for system", close.log)
+                    assertEquals(1455L, p.closedDeadline)
+                    val beforeDeadline = p.plan(true, system, null, false, 1454, closedEvidenceMs = 300)
+                    assertEquals(NONE, beforeDeadline.action)
+                    val relock = p.plan(true, system, null, false, 1455, closedEvidenceMs = 300)
+                    assertEquals(REQUEST_CLOSED_AND_RELOCK, relock.action)
+                    decisions += beforeDeadline
+                    decisions += relock
+                    outcome += beforeDeadline
+                    outcome += relock
+                }
+                assertNull(p.systemOpenedAtMs)
+                assertTrue(decisions.none { it.log == "system left CLOSED, decision reset" })
+                outcomes += outcome
+            }
+            assertEquals(outcomes[0], outcomes[1])
+        }
+    }
+
+    @Test fun systemOpeningAfterOwnEndSettleStillInvalidatesOldClosedEvidence() {
+        for (system in 1..3) {
+            val p = OverridePlanner()
+            p.plan(true, null, 0, true, 0)
+            assertFalse(p.observeSystem(0, null, 100))
+            p.plan(true, 0, null, true, 100, closedEvidenceMs = 100)
+            assertTrue(p.observeSystem(system, null, 351))
+            assertFalse(p.observeSystem(system, null, 351))
+            assertEquals(351L, p.systemOpenedAtMs)
+            val reset = p.plan(true, system, null, true, 351, closedEvidenceMs = 100)
+            assertEquals(NONE, reset.action)
+            assertEquals("system left CLOSED, decision reset", reset.log)
+            for (evidence in listOf(null, 100L, 351L)) {
+                val stale = p.plan(true, system, null, true, 352, closedEvidenceMs = evidence)
+                assertEquals(NONE, stale.action)
+                assertNull(stale.log)
+            }
+            assertEquals(REQUEST_CLOSED, p.plan(true, system, null, true, 353,
+                closedEvidenceMs = 352).action)
+        }
+    }
+
+    @Test fun ownEndSettleIncludes250MillisecondsWithoutExtendingOnRepeatedObservation() {
+        for (system in 1..3) for (elapsed in listOf(250L, 251L)) {
+            val p = OverridePlanner()
+            p.plan(true, null, 0, true, 0)
+            assertFalse(p.observeSystem(0, null, 100))
+            assertFalse(p.observeSystem(0, null, 100))
+            p.plan(true, 0, null, true, 100)
+            assertFalse(p.observeSystem(0, null, 200))
+            assertEquals(elapsed > 250, p.observeSystem(system, null, 100 + elapsed))
+            assertEquals(if (elapsed > 250) 351L else null, p.systemOpenedAtMs)
+            val decision = p.plan(true, system, null, true, 100 + elapsed, closedEvidenceMs = 300)
+            if (elapsed == 250L) {
+                assertEquals(REQUEST_CLOSED, decision.action)
+                assertNull(decision.log)
+            } else {
+                assertEquals(NONE, decision.action)
+                assertEquals("system left CLOSED, decision reset", decision.log)
+            }
+        }
+    }
+
+    @Test fun oldSystemOpeningDoesNotInvalidateFreshCloseAfterOwnCancellation() {
+        for (system in 1..3) for (intermediateClosed in listOf(false, true)) {
+            val p = OverridePlanner()
+            p.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+            p.plan(false, system, null, true, 100)
+            assertEquals(100L, p.systemOpenedAtMs)
+            p.plan(true, null, 0, true, 200, closedEvidenceMs = 200)
+            assertEquals(CANCEL, p.plan(false, null, 0, true, 300).action)
+            p.plan(true, null, 0, true, 400, closedEvidenceMs = 400)
+            if (intermediateClosed) {
+                assertFalse(p.observeSystem(0, null, 450))
+                p.plan(true, 0, null, true, 450, closedEvidenceMs = 400)
+            }
+            assertFalse(p.observeSystem(system, null, 455))
+            val close = p.plan(true, system, null, true, 455, closedEvidenceMs = 400)
+            assertEquals(REQUEST_CLOSED, close.action)
+            assertNull(close.log)
+            assertEquals(100L, p.systemOpenedAtMs)
+        }
+    }
+
 }

@@ -33,4 +33,21 @@ class DirectPolicyTest {
         for (state in listOf(null, 0, 1, 4, 5))
             assertEquals(Command.NONE, DirectPolicy.decide(false, state, false))
     }
+
+    @Test fun appliedMatchesFullTruthTable() {
+        val values = listOf(false, true)
+        for (success in values) for (closed in values) for (hasRequest in values) for (recovery in values) {
+            val expected = success || (closed && hasRequest) || (!closed && !recovery && !hasRequest)
+            assertEquals("success=$success closed=$closed hasRequest=$hasRequest recovery=$recovery",
+                expected, DirectPolicy.applied(success, closed, hasRequest, recovery))
+        }
+    }
+
+    @Test fun appliedRecognizesCompletedActionsAfterTimeout() {
+        assertEquals(true, DirectPolicy.applied(false, false, false, false))
+        assertEquals(false, DirectPolicy.applied(false, false, false, true))
+        assertEquals(true, DirectPolicy.applied(false, true, true, false))
+        assertEquals(false, DirectPolicy.applied(false, true, false, false))
+    }
+
 }

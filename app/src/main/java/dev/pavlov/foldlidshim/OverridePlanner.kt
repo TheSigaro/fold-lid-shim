@@ -6,6 +6,8 @@ class OverridePlanner {
     data class Decision(val action: Action = Action.NONE, val log: String? = null)
 
     private var previousSystemState: Int? = null
+    private var previousOwnState: Int? = null
+    private var ownEndedAtMs: Long? = null
     var systemOpenedAtMs: Long? = null
         private set
     private var systemResetLogPending = false
@@ -16,7 +18,11 @@ class OverridePlanner {
 
     /** Observe before the activity gate so a pending CLOSED can be abandoned immediately. */
     fun observeSystem(systemState: Int?, ownState: Int?, now: Long): Boolean {
-        val opened = previousSystemState == 0 && systemState != null && systemState in 1..3 && ownState == null
+        if (previousOwnState != null && ownState == null) ownEndedAtMs = now
+        previousOwnState = ownState
+        val ownEndSettling = ownEndedAtMs?.let { now - it <= OWN_END_SETTLE_MS } == true
+        val opened = previousSystemState == 0 && systemState != null && systemState in 1..3 &&
+            ownState == null && !ownEndSettling
         previousSystemState = systemState
         if (opened) {
             openedSince = null
@@ -102,6 +108,7 @@ class OverridePlanner {
     }
 
     companion object {
+        const val OWN_END_SETTLE_MS = 250L
         const val OPENED_GRACE_MS = 700L
         const val ASLEEP_CLOSED_GRACE_MS = 1000L
     }

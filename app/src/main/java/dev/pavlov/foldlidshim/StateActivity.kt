@@ -29,13 +29,10 @@ class StateActivity : Activity() {
         const val EXTRA_ERROR = "error"
         const val EXTRA_DEADLINE = "deadline"
         // The gate also prevents a delayed activity from executing after service timeout/reload.
-        private val actionLock = Any()
-        private var activeId: String? = null
+        private val actionGate = ActionGate()
 
-        fun registerAction(id: String) = synchronized(actionLock) { activeId = id }
-        fun abandonAction(id: String) = synchronized(actionLock) {
-            if (activeId == id) activeId = null
-        }
+        fun registerAction(id: String) = actionGate.register(id)
+        fun abandonAction(id: String, relock: Boolean = false): Boolean = actionGate.abandon(id, relock)
 
         fun launch(context: Context, closed: Boolean) {
             val id = UUID.randomUUID().toString()
@@ -138,27 +135,28 @@ class StateActivity : Activity() {
         var success = false
         var error: String? = null
         try {
-            synchronized(actionLock) {
-                val id = intent.getStringExtra(EXTRA_ID)
-                if (id == null || id != activeId ||
-                    SystemClock.elapsedRealtime() >= intent.getLongExtra(EXTRA_DEADLINE, 0L)) {
-                    error = "action expired or canceled"
-                } else {
-                    activeId = null
-                    success = when (action) {
-                        ACTION_CLOSED -> DirectStateController.applyDesired(this,
-                            DirectStateController.Desired.CLOSED, intent.getBooleanExtra(EXTRA_RELOCK, false))
-                        ACTION_OPENED -> DirectStateController.applyDesired(this,
-                            DirectStateController.Desired.OPENED)
-                        ACTION_WAKE -> true
-                        ACTION_OPEN -> {
-                            if (receiver == null) DirectStateController.manualOpen()
-                            DirectStateController.applyDesired(this, DirectStateController.Desired.RELEASE)
-                        }
-                        else -> false
+            val outcome = actionGate.execute(intent.getStringExtra(EXTRA_ID),
+                intent.getLongExtra(EXTRA_DEADLINE, 0L), SystemClock::elapsedRealtime) {
+                success = when (action) {
+                    ACTION_CLOSED -> DirectStateController.applyDesired(this,
+                        DirectStateController.Desired.CLOSED, intent.getBooleanExtra(EXTRA_RELOCK, false))
+                    ACTION_OPENED -> DirectStateController.applyDesired(this,
+                        DirectStateController.Desired.OPENED)
+                    ACTION_WAKE -> true
+                    ACTION_OPEN -> {
+                        if (receiver == null) DirectStateController.manualOpen()
+                        DirectStateController.applyDesired(this, DirectStateController.Desired.RELEASE)
                     }
-                    if (!success) error = ShimState.lastCallbackResult ?: "direct action failed"
+                    else -> false
                 }
+                if (!success) error = ShimState.lastCallbackResult ?: "direct action failed"
+            }
+            if (outcome != ActionGate.Outcome.EXECUTED) {
+                if (outcome == ActionGate.Outcome.CANCELED_RELOCK) {
+                    Timeline.event(if (FoldConfirmAccessibilityService.lockScreen())
+                        "open abandoned asleep: relock" else "lock unavailable")
+                }
+                error = "action expired or canceled"
             }
         } catch (e: Exception) {
             Log.e(Config.TAG, "StateActivity: request failed", e)

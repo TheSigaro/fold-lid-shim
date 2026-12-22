@@ -36,6 +36,7 @@ class FoldService : Service() {
     private var bounceRequestAt: Long? = null
     private val bounceTimeout = Runnable { evaluateDirect(); publish(force = true) }
     private lateinit var power: PowerManager
+    private var holdWakeLock: PowerManager.WakeLock? = null
     private val overridePlanner = OverridePlanner()
     private var closedEvidenceMs: Long? = null
     private val closedTimeout = Runnable { evaluateDirect(); publish(force = true) }
@@ -199,6 +200,11 @@ class FoldService : Service() {
                 lastAngle?.let { it <= Prefs.closeDeg(this) } == true,
                 magnetPreview.pending?.closed == false)
         } else rawClosed
+        hingeBounce.startedHoldMs?.let {
+            Timeline.event("hinge opening held angle=$lastAngle holdMs=$it")
+            // A sleeping phone must stay awake until the hold timer fires.
+            if (!power.isInteractive) holdWakeLock?.acquire(it + HOLD_WAKE_MARGIN_MS)
+        }
         hingeBounce.ignoredAfterMs?.let {
             Timeline.event("hinge bounce ignored angle=${hingeBounce.ignoredAngle} afterMs=$it")
         }
@@ -331,6 +337,8 @@ class FoldService : Service() {
         thread = HandlerThread("FoldLidShim-worker").also { it.start() }
         handler = Handler(thread.looper)
         power = getSystemService(PowerManager::class.java)
+        holdWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldLidShim:hingeHold")
+            .apply { setReferenceCounted(false) }
         DirectStateController.onCanceled = { generation, at, interactive ->
             val wasClosed = DirectStateController.hasClosedRequest
             handler.post {
@@ -450,6 +458,7 @@ class FoldService : Service() {
         ShimState.serviceRunning = false
         ShimState.directConfirmationPending = false
         ShimState.removeListener(stateListener)
+        holdWakeLock?.let { if (it.isHeld) it.release() }
         handler.post {
             stopping = true
             magnetSensors?.close()
@@ -669,6 +678,7 @@ class FoldService : Service() {
         private const val NOTIF_ID = 1
         private const val DIRECT_TIMEOUT_MS = 3000L
         private const val TIMER_SETTLE_MS = 150L
+        private const val HOLD_WAKE_MARGIN_MS = 500L
         const val ACTION_RELOAD = "reload"
         const val ACTION_STOP = "stop"
 

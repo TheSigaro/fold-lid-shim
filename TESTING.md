@@ -23,7 +23,7 @@ adb install -r out/app-debug.apk
 
 ## Модульные тесты
 
-Исходники: `app/src/test/java/dev/pavlov/foldlidshim/`. Ниже перечислены 117 методов с `@Test` из 14 классов, каждый ровно одной строкой таблицы. Это проверки логики на JVM; они не подтверждают работу прошивки, экранов и доставки датчиков во сне.
+Исходники: `app/src/test/java/dev/pavlov/foldlidshim/`. Ниже перечислены 127 методов с `@Test` из 14 классов, каждый ровно одной строкой таблицы. Это проверки логики на JVM; они не подтверждают работу прошивки, экранов и доставки датчиков во сне.
 
 Пометка «Деталь вне README» означает, что раздел README даёт контекст, но конкретное утверждение теста там не сформулировано. Для DirectPolicy важно ограничение уровня: это простая политика CLOSED/CANCEL, а путь OPENED проверяет OverridePlanner.
 
@@ -100,7 +100,7 @@ adb install -r out/app-debug.apk
 | `axisInversionCorrectsSubWithoutMutatingInputs` | Инверсия x/z исправляет sub до 180° без изменения входа, а инверсия каждой отдельной совпадающей оси даёт 0°. | [Главный экран](docs/behavior.md#главный-экран) |
 | `zeroAndInvalidVectorsReturnNaN` | Нулевой вектор с любой стороны, NaN и бесконечность дают NaN. | [Главный экран](docs/behavior.md#главный-экран) |
 
-### HingeBounceTest (5)
+### HingeBounceTest (15)
 
 `sample` передаёт одинаковые признаки закрытия для угла 0°, время в миллисекундах и необязательное магнитное раскрытие.
 
@@ -111,6 +111,16 @@ adb install -r out/app-debug.apk
 | `magneticOpeningBypassesHold` | Магнитное раскрытие на 110 мс снимает удержание hinge и очищает дедлайн. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
 | `outsideWindowAndWithoutRequestNoHold` | Без запроса или ровно через 1500 мс после него раскрытие не удерживается. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
 | `openingStartedInsideWindowKeepsFull300ms` | Кандидат на 1499 мс получает полные 300 мс удержания до 1799 мс. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `bounceWindowHoldReportsItsLengthOnce` | Удержание в окне 1,5 с сообщает длину 300 мс один раз, на вызове, где оно началось. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `closedHingeJumpingStraightToFullyOpenIsHeldWithoutRequestWindow` | Без запроса: после 0° отсчёт 180° на 5000 мс удерживается до 5900 мс, возврат к 0° на 5200 мс игнорируется как дребезг длительностью 200 мс. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `jumpReturningAfter800msIsIgnoredAndRearmsForTheNextGlitch` | Скачок, вернувшийся к 0° через 800 мс, игнорируется; следующий скачок через 200 мс снова удерживается на 900 мс. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `jumpLasting900msIsAcceptedWithoutRearming` | Скачок на 100 мс удерживается до 999 мс и на 1000 мс принимается как раскрытие, повторного удержания нет. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `middleZoneSampleAfterJumpAcceptsOpeningAtOnce` | Отсчёт 90° на 500 мс во время удержания скачка сразу принимает раскрытие и очищает дедлайн. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `openingThroughMiddleZoneIsNeverTreatedAsJump` | Раскрытие 0° -> 90° -> 180° вне окна запроса не удерживается ни на одном отсчёте. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `magneticOpeningDisarmsJumpHold` | После магнитного раскрытия и после `release()` отсчёт 180° не удерживается. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `newClosedRequestDoesNotShortenJumpHold` | Новый запрос CLOSED на 150 мс не сдвигает дедлайн удержания скачка 1000 мс. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `jumpInsideBounceWindowGetsLongHold` | Скачок на 300 мс внутри окна 1,5 с получает удержание 900 мс, дедлайн 1200 мс. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
+| `firstFullyOpenSampleWithoutClosedHistoryIsNotHeld` | Первый отсчёт 180° без предшествующего закрытого положения не удерживается. | [Залипание «закрыто»](docs/behavior.md#залипание-закрыто) |
 
 ### SensorRecordingLogicTest (3)
 

@@ -173,6 +173,7 @@ class FoldService : Service() {
     private var pendingAction: String? = null
     private var pendingId: String? = null
     private var pendingStartedAsleep = false
+    private var pendingForce = false
     private var actionDeadlineMs = 0L
     @Volatile private var stopping = false
     private var directReady = false
@@ -288,6 +289,12 @@ class FoldService : Service() {
                 if (!motion.failedClosed && sleepPolicy.allowClosed()) {
                     plan.log?.let { Timeline.event(it) }
                     applyState(true, plan.action == OverridePlanner.Action.REQUEST_CLOSED_AND_RELOCK)
+                }
+            }
+            OverridePlanner.Action.TAKE_OVER_CLOSED -> {
+                if (!motion.failedClosed && sleepPolicy.allowClosed()) {
+                    plan.log?.let { Timeline.event(it) }
+                    applyState(true, force = true)
                 }
             }
             OverridePlanner.Action.REQUEST_OPENED -> {
@@ -543,12 +550,14 @@ class FoldService : Service() {
         handler.removeCallbacks(pendingTimeout)
         handler.removeCallbacks(pendingTimeoutVerdict)
         pendingStartedAsleep = false
+        pendingForce = false
         pendingAction = null
         pendingId = null
     }
 
     private fun completeDirectAction(success: Boolean, error: String?) {
         val action = pendingAction ?: return
+        val wasForce = pendingForce
         clearPendingAction()
         if (action == StateActivity.ACTION_WAKE) {
             Timeline.event("activity result wake success=$success error=$error")
@@ -567,7 +576,8 @@ class FoldService : Service() {
         // hasRequest means accepted (possibly suspended), and still needs cancellation.
         val wasRecovery = !closed && recoveryPending
         val applied = DirectPolicy.applied(success, closed, DirectStateController.hasRequest, recovery = wasRecovery)
-        if (closed && !applied && (magnetPreview.desiredClosed ?: motion.closed)) motion.failed()
+        // A failed takeover of another app's CLOSED must not block the next plain request.
+        if (closed && !applied && !wasForce && (magnetPreview.desiredClosed ?: motion.closed)) motion.failed()
         if (!closed && recoveryPending) {
             recoveryPending = false // A dead owner's request has no callback here; recover once.
             if (!success) ShimState.lastCallbackResult = "Не удалось снять оставшийся запрос: ${error.orEmpty()}"
@@ -586,14 +596,15 @@ class FoldService : Service() {
         evaluateDirect()
     }
 
-    private fun applyState(closed: Boolean, relock: Boolean = false): Boolean {
+    private fun applyState(closed: Boolean, relock: Boolean = false, force: Boolean = false): Boolean {
         if (pendingAction != null) return false
         Timeline.event("decision ${if (closed) "CLOSED" else "CANCEL"}")
-        return launchAction(if (closed) StateActivity.ACTION_CLOSED else StateActivity.ACTION_OPEN, relock)
+        return launchAction(if (closed) StateActivity.ACTION_CLOSED else StateActivity.ACTION_OPEN, relock, force)
     }
 
-    private fun launchAction(action: String, relock: Boolean = false): Boolean {
+    private fun launchAction(action: String, relock: Boolean = false, force: Boolean = false): Boolean {
         if (pendingAction != null) return false
+        pendingForce = force
         val id = UUID.randomUUID().toString()
         pendingAction = action
         pendingId = id
@@ -617,6 +628,7 @@ class FoldService : Service() {
             startActivity(Intent(this, StateActivity::class.java).apply {
                 putExtra(StateActivity.EXTRA_ACTION, pendingAction)
                 putExtra(StateActivity.EXTRA_RELOCK, relock)
+                putExtra(StateActivity.EXTRA_FORCE, force)
                 putExtra(StateActivity.EXTRA_ID, id)
                 putExtra(StateActivity.EXTRA_RECEIVER, receiver)
                 putExtra(StateActivity.EXTRA_DEADLINE, SystemClock.elapsedRealtime() + DIRECT_TIMEOUT_MS)

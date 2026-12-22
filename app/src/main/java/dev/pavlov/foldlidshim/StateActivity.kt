@@ -57,6 +57,7 @@ class StateActivity : Activity() {
         const val ACTION_OPEN = "open"
         const val ACTION_OPENED = "opened"
         const val EXTRA_RELOCK = "relock"
+        const val EXTRA_FORCE = "force"
         const val ACTION_WAKE = "wake"
         private const val FOCUS_TIMEOUT_MS = 3000L
         const val OPEN_UNAVAILABLE = "Система отклонила запрос OPENED. Повтор после смены направления; для открытия доступен adb с компьютера"
@@ -139,7 +140,8 @@ class StateActivity : Activity() {
                 intent.getLongExtra(EXTRA_DEADLINE, 0L), SystemClock::elapsedRealtime) {
                 success = when (action) {
                     ACTION_CLOSED -> DirectStateController.applyDesired(this,
-                        DirectStateController.Desired.CLOSED, intent.getBooleanExtra(EXTRA_RELOCK, false))
+                        DirectStateController.Desired.CLOSED, intent.getBooleanExtra(EXTRA_RELOCK, false),
+                        intent.getBooleanExtra(EXTRA_FORCE, false))
                     ACTION_OPENED -> DirectStateController.applyDesired(this,
                         DirectStateController.Desired.OPENED)
                     ACTION_WAKE -> true

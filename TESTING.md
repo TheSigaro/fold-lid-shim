@@ -23,7 +23,7 @@ adb install -r out/app-debug.apk
 
 ## Модульные тесты
 
-Исходники: `app/src/test/java/dev/pavlov/foldlidshim/`. Ниже перечислены 133 метода с `@Test` из 14 классов, каждый ровно одной строкой таблицы. Это проверки логики на JVM; они не подтверждают работу прошивки, экранов и доставки датчиков во сне.
+Исходники: `app/src/test/java/dev/pavlov/foldlidshim/`. Ниже перечислены 141 метод с `@Test` из 14 классов, каждый ровно одной строкой таблицы. Это проверки логики на JVM; они не подтверждают работу прошивки, экранов и доставки датчиков во сне.
 
 Пометка «Деталь вне README» означает, что раздел README даёт контекст, но конкретное утверждение теста там не сформулировано. Для DirectPolicy важно ограничение уровня: это простая политика CLOSED/CANCEL, а путь OPENED проверяет OverridePlanner.
 
@@ -205,7 +205,7 @@ adb install -r out/app-debug.apk
 | `missingHingeExpiresAtWindowAndBlocksPreviewFor30Seconds` | Без hinge проверка срока за 1 нс до окна ничего не меняет, после окна возвращает событие, считает его ложным один раз и запрещает новые события на 30 с от момента проверки; за 1 нс до конца запрета событие не начинается, на его границе начинается. | [Магнитометр](docs/magnetometer.md#магнитометр) |
 | `hingeRequiresMatchingAngleAndTimestampAtOrAfterPreview` | Отсчёт на 1 нс раньше события или с углом 45° не подтверждает; отсчёт с отметкой события и углом 0° для closing или 90° для opening подтверждает с опережением 0 мс. | [Магнитометр](docs/magnetometer.md#магнитометр) |
 
-### OverridePlannerTest (33)
+### OverridePlannerTest (41)
 
 Общих фикстур нет: каждый сценарий создаёт OverridePlanner, plan получает желание, системное состояние, своё состояние или null, интерактивность и время в миллисекундах. Именованные параметры уточняют свежесть свидетельства, зоны hinge, подтверждение открытия и доступность запроса. Для удобства строки сгруппированы ниже по смыслу.
 
@@ -271,6 +271,14 @@ adb install -r out/app-debug.apk
 | `rearDualReleasedWhileAsleepGetsTheSleepingGrace` | Если состояние 5 отпущено во сне, заводится выдержка 1000 мс, затем REQUEST_CLOSED_AND_RELOCK. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
 | `otherForeignStateGetsOneClosedRequestPerClosure` | Чужое состояние 4 получает один REQUEST_CLOSED за закрытие; после того как своё CLOSED снято тем же состоянием, запроса нет до следующего складывания. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
 | `otherForeignStateReplacingOwnRequestIsAnsweredOnceAndBusyGateDoesNotCount` | Состояние 4, сменившее свой CLOSED, получает один ответный REQUEST_CLOSED; решение при занятой StateActivity попыткой не считается. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `closedLeftByAnotherAppAfterRearDualIsTakenOverAfterGrace` | CLOSED, появившийся после состояния 5, при включённом экране ждёт 1000 мс и даёт TAKE_OVER_CLOSED; после своего запроса дедлайн очищен. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `closedLeftByAnotherAppIsNotTakenOverWhileAsleep` | Во сне чужой CLOSED не перехватывается и дедлайна нет; выдержка 1000 мс начинается при пробуждении. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `endOfAnotherAppsClosedIsNotASystemOpening` | Переход чужого CLOSED в 3 раскрытием не считается и сразу даёт REQUEST_CLOSED. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `ownRequestTakenAwayAfterLongHoldMarksLaterClosedAsForeign` | Свой CLOSED продержался минуту и был снят без смены состояния: оставшийся CLOSED перехватывается, а его конец не считается раскрытием. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `shortOwnRequestReplacedBySensorKeepsSystemOpeningMeaning` | Свой CLOSED снят через 300 мс после запроса, как при исправном Холле: перехвата нет, выход системы из 0 остаётся раскрытием. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `takeoverUndoneTwiceInARowIsNotRepeated` | Два перехвата подряд сняты чужим состоянием 5 через 500 мс: третьего перехвата и дедлайна нет. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `takeoverThatNeverGetsTheRequestStopsAfterTwoAttempts` | Если после решения о перехвате свой запрос так и не появился, решение повторяется один раз и больше не выдаётся. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
+| `takeoverThatLastedAllowsNewAttempts` | Перехват, продержавшийся минуту, обнуляет счёт попыток: следующие перехваты снова разрешены. | [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния) |
 
 ### ActionGateTest (6)
 
@@ -477,8 +485,16 @@ adb shell cmd device_state state reset
 
 Обычное раскрытие удерживаться не должно: после отсчёта 90° сразу идёт `decision CANCEL`. Замер 22.12.2026 на сборке с этим правилом (Холл залип в «открыто», 8 складываний и 7 раскрытий, из них 2 раскрытия спящего телефона): строк `hinge opening held` нет, все 7 раскрытий начались с отсчёта 90°, от отсчёта до `cancelStateRequest send` 45-74 мс при включённом экране и 330 мс во сне, от `decision CLOSED` до `device state=0` 83-145 мс.
 
+### Камера на сложенном телефоне
+
+Условие: Холл залип в «открыто», служба включена, телефон сложен. После запуска камеры ожидается `request canceled after activation, system state=0`, `device state=5`, `another app holds device state 5, no request`; строк `decision CLOSED` нет, пока камера на экране. После выхода кнопкой «Домой» ожидается `device state=0`, `another app holds CLOSED: waiting to take over`, через 1000 мс `taking over CLOSED from another app`, `decision CLOSED`, `requestState send state=0`, `request callback onRequestActivated`. Если телефон заблокировать кнопкой питания прямо в камере, ожидается `device state=0`, затем `device state=2` или `3` без строки `system left CLOSED, decision reset` и сразу `decision CLOSED`.
+
+Замер 22.12.2026 на сборке с первым правилом (состояние 5 не оспаривается): взаимное снятие запросов прекратилось, за 4 входа в камеру служба не отправила ни одного запроса, пока камера была на экране. До правила за 104 секунды logcat было по 52 запроса от службы и от камеры.
+
 ## Что не проверено
 
+- Перехват чужого CLOSED после выхода из камеры и запрос CLOSED после того, как система сняла чужой CLOSED при засыпании, на телефоне не проверены, только модульными тестами. На сборке без этих правил сложенный телефон 22.12.2026 дважды оставался на внутреннем экране: после сна по таймауту и после кнопки питания в камере.
+- Раскрытие телефона при открытой камере службой не обрабатывается: камера остаётся на внешнем экране, см. [Камера и чужие запросы состояния](docs/behavior.md#камера-и-чужие-запросы-состояния).
 - Удержание скачка `hinge_angle` с 0° на 180° на телефоне не наблюдалось: скачки идут сериями, вызвать их нечем. Проверено модульными тестами; на телефоне подтверждено только то, что обычные раскрытия не удерживаются. Раскрытие, при котором датчик пропустил бы 90° и магнитометр не сработал, на телефоне не встречалось.
 - Правила раздела [Повторное складывание и приостановка процесса](docs/behavior.md#повторное-складывание-и-приостановка-процесса) и окно 250 мс после окончания своего запроса проверены только модульными тестами, на телефоне сборка с ними не запускалась. Не проверено: складывание сразу после раскрытия (ожидается `open abandoned: closed again` или новый `decision CLOSED` без `system left CLOSED, decision reset` между снятием и закрытием), строки `timer late` после раскрытия, отсутствие ложных `magnet opening false` и `direct action timeout after 3000ms` при паузе процесса, повторная блокировка `open abandoned asleep: relock`.
 - Строки запуска и остановки из [Журнала событий](docs/behavior.md#журнал-событий) на телефоне не проверены. После перезагрузки с включённым переключателем и разблокировки ожидаются `process start pid=N`, `boot receiver action=BOOT_COMPLETED enabled=true`, `service onCreate`, `service start nullIntent=false action=null enabled=true` и `device state callback registered`; после выключения переключателя ожидаются `service switch enabled=false`, `service start nullIntent=false action=stop enabled=false`, `service stopSelf reason=released` и `service onDestroy enabled=false hasRequest=false`.

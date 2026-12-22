@@ -36,10 +36,12 @@ object DirectStateController {
     enum class Desired { CLOSED, OPENED, RELEASE }
 
     @Synchronized
-    fun applyDesired(context: Context, desired: Desired, relock: Boolean = false): Boolean = when (desired) {
+    fun applyDesired(context: Context, desired: Desired, relock: Boolean = false,
+                     force: Boolean = false): Boolean = when (desired) {
         Desired.RELEASE -> cancel(context)
+        // Force replaces CLOSED held by another app, which the system cancels at sleep.
         Desired.CLOSED -> if (hasRequest ||
-            (ShimState.directBaseState ?: ShimState.directUnrequestedState) == 0) true
+            (!force && (ShimState.directBaseState ?: ShimState.directUnrequestedState) == 0)) true
             else requestState(context, 0, relock)
         Desired.OPENED -> if (hasRequest) true else requestState(context, 3, false)
     }

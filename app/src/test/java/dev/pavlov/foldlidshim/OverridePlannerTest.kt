@@ -423,4 +423,108 @@ class OverridePlannerTest {
         assertEquals(NONE, p.plan(true, 4, null, true, 102).action)
     }
 
+    @Test fun closedLeftByAnotherAppAfterRearDualIsTakenOverAfterGrace() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        p.plan(true, 5, null, true, 500)
+        val wait = p.plan(true, 0, null, true, 1000)
+        assertEquals(NONE, wait.action)
+        assertEquals("another app holds CLOSED: waiting to take over", wait.log)
+        assertEquals(2000L, p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 0, null, true, 1999).action)
+        val take = p.plan(true, 0, null, true, 2000)
+        assertEquals(TAKE_OVER_CLOSED, take.action)
+        assertEquals("taking over CLOSED from another app", take.log)
+        assertEquals(NONE, p.plan(true, null, 0, true, 2100).action)
+        assertNull(p.closedDeadline)
+    }
+
+    @Test fun closedLeftByAnotherAppIsNotTakenOverWhileAsleep() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        val asleep = p.plan(true, 0, null, false, 100)
+        assertEquals(NONE, asleep.action)
+        assertEquals("system already CLOSED, no request", asleep.log)
+        assertNull(p.closedDeadline)
+        // The grace starts when the user wakes the phone.
+        assertEquals("another app holds CLOSED: waiting to take over",
+            p.plan(true, 0, null, true, 5000).log)
+        assertEquals(6000L, p.closedDeadline)
+    }
+
+    @Test fun endOfAnotherAppsClosedIsNotASystemOpening() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        p.plan(true, 0, null, false, 100)
+        // Sleep cancelled the other app's request and the system woke on the inner screen.
+        assertFalse(p.observeSystem(3, null, 30_000))
+        val close = p.plan(true, 3, null, true, 30_000)
+        assertEquals(REQUEST_CLOSED, close.action)
+        assertNull(close.log)
+    }
+
+    @Test fun ownRequestTakenAwayAfterLongHoldMarksLaterClosedAsForeign() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        // Another app requests CLOSED itself: the state never changes.
+        assertEquals("another app holds CLOSED: waiting to take over",
+            p.plan(true, 0, null, true, 60_000).log)
+        assertFalse(p.observeSystem(3, null, 60_500))
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 60_500).action)
+    }
+
+    @Test fun shortOwnRequestReplacedBySensorKeepsSystemOpeningMeaning() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0, closedEvidenceMs = 0)
+        // The lid sensor took CLOSED over 300 ms after the own request.
+        assertEquals("system already CLOSED, no request",
+            p.plan(true, 0, null, true, 300, closedEvidenceMs = 0).log)
+        assertTrue(p.observeSystem(2, null, 5000))
+    }
+
+    @Test fun takeoverUndoneTwiceInARowIsNotRepeated() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        var t = 100L
+        repeat(2) {
+            p.plan(true, 0, null, true, t)
+            assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, t + 1000).action)
+            p.plan(true, null, 0, true, t + 1100)
+            p.plan(true, 5, null, true, t + 1600)
+            t += 2000
+        }
+        assertEquals(NONE, p.plan(true, 0, null, true, t).action)
+        assertNull(p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 0, null, true, t + 5000).action)
+    }
+
+    @Test fun takeoverThatNeverGetsTheRequestStopsAfterTwoAttempts() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        p.plan(true, 0, null, true, 100)
+        assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, 1100).action)
+        assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, 1200).action)
+        assertEquals(NONE, p.plan(true, 0, null, true, 1300).action)
+    }
+
+    @Test fun takeoverThatLastedAllowsNewAttempts() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        p.plan(true, 0, null, true, 100)
+        p.plan(true, 0, null, true, 1100)
+        p.plan(true, null, 0, true, 1200)
+        p.plan(true, 5, null, true, 1700)
+        p.plan(true, 0, null, true, 2100)
+        p.plan(true, 0, null, true, 3100)
+        p.plan(true, null, 0, true, 3200)
+        // The second takeover lasted a minute, so the count starts again.
+        p.plan(true, 5, null, true, 60_000)
+        p.plan(true, 0, null, true, 60_100)
+        assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, 61_100).action)
+        p.plan(true, null, 0, true, 61_200)
+        p.plan(true, 5, null, true, 61_700)
+        assertEquals("another app holds CLOSED: waiting to take over",
+            p.plan(true, 0, null, true, 62_000).log)
+    }
+
 }

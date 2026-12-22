@@ -35,6 +35,8 @@ class OverridePlanner {
     }
 
     private var previousClosed: Boolean? = null
+    private var foreignAttempted = false
+    private var foreignLogged: Int? = null
     private var closedLogged = false
     private var openedAttempted = false
     private var openedSince: Long? = null
@@ -56,10 +58,18 @@ class OverridePlanner {
             closedLogged = false
             openedAttempted = false
             openedSince = null
+            foreignAttempted = false
         }
         previousClosed = closed
+        // Another app holds a display mode of its own. In rear dual the cover screen is
+        // already the default display. Any other mode gets one CLOSED per closure: a second
+        // one would only make the two apps cancel each other in a loop.
+        val foreignState = ownState == null && systemState != null && systemState !in 0..3
+        val foreign = closed && foreignState &&
+            (systemState == REAR_DUAL_STATE || foreignAttempted)
+        if (!foreign) foreignLogged = null
         openedDeadline = null
-        if (!closed || interactive || ownState != null || systemState == 0 || staleClosed)
+        if (!closed || interactive || ownState != null || systemState == 0 || staleClosed || foreign)
             closedDeadline = null
         if (systemResetLogPending) {
             systemResetLogPending = false
@@ -72,16 +82,25 @@ class OverridePlanner {
                 closedLogged = true
                 return Decision(log = log)
             }
-            if (staleClosed) return Decision()
-            if (interactive) return Decision(Action.REQUEST_CLOSED)
-            val deadline = closedDeadline
-            if (deadline == null) {
-                closedDeadline = now + ASLEEP_CLOSED_GRACE_MS
-                return Decision(log = "closed while asleep: waiting for system")
+            if (foreign) {
+                val log = if (foreignLogged != systemState)
+                    "another app holds device state $systemState, no request" else null
+                foreignLogged = systemState
+                return Decision(log = log)
             }
-            return if (now >= deadline) {
-                Decision(Action.REQUEST_CLOSED_AND_RELOCK, "closed while asleep: request CLOSED")
-            } else Decision()
+            if (staleClosed) return Decision()
+            if (!interactive) {
+                val deadline = closedDeadline
+                if (deadline == null) {
+                    closedDeadline = now + ASLEEP_CLOSED_GRACE_MS
+                    return Decision(log = "closed while asleep: waiting for system")
+                }
+                if (now < deadline) return Decision()
+            }
+            // The service sends nothing while its activity gate is busy.
+            if (foreignState && requestsAllowed) foreignAttempted = true
+            return if (interactive) Decision(Action.REQUEST_CLOSED)
+            else Decision(Action.REQUEST_CLOSED_AND_RELOCK, "closed while asleep: request CLOSED")
         }
         if (!interactive && !openConfirmed) {
             val log = if (!openingLogged) "opening unconfirmed: waiting" else null
@@ -111,5 +130,7 @@ class OverridePlanner {
         const val OWN_END_SETTLE_MS = 250L
         const val OPENED_GRACE_MS = 700L
         const val ASLEEP_CLOSED_GRACE_MS = 1000L
+        /** CONCURRENT_OUTER_DEFAULT on SM-F966B: both screens on, the cover screen is the default display. */
+        const val REAR_DUAL_STATE = 5
     }
 }

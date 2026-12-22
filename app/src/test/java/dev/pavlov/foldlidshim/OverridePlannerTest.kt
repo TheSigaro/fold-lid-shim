@@ -356,4 +356,71 @@ class OverridePlannerTest {
         }
     }
 
+    @Test fun rearDualHeldByAnotherAppIsNeverFought() {
+        val p = OverridePlanner()
+        assertEquals(NONE, p.plan(true, null, 0, true, 0).action)
+        // The other app's request replaced the own one.
+        assertEquals(NONE, p.plan(true, 0, null, true, 100).action)
+        assertFalse(p.observeSystem(5, null, 101))
+        val yielded = p.plan(true, 5, null, true, 101)
+        assertEquals(NONE, yielded.action)
+        assertEquals("another app holds device state 5, no request", yielded.log)
+        val again = p.plan(true, 5, null, true, 1000)
+        assertEquals(NONE, again.action)
+        assertNull(again.log)
+    }
+
+    @Test fun rearDualIsNotFoughtOnFreshClosureOrWhileAsleep() {
+        val p = OverridePlanner()
+        p.plan(false, 3, null, true, 0)
+        assertEquals(NONE, p.plan(true, 5, null, true, 100).action)
+        assertEquals(NONE, p.plan(true, 5, null, false, 200).action)
+        assertNull(p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 5, null, false, 5000).action)
+    }
+
+    @Test fun closedIsRequestedAgainWhenTheOtherAppReleasesRearDual() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        p.plan(true, 5, null, true, 100)
+        assertFalse(p.observeSystem(2, null, 5000))
+        val close = p.plan(true, 2, null, true, 5000)
+        assertEquals(REQUEST_CLOSED, close.action)
+        assertNull(close.log)
+        assertEquals(NONE, p.plan(true, null, 0, true, 5100).action)
+        // The log line returns the next time the other app takes the screens.
+        assertEquals("another app holds device state 5, no request",
+            p.plan(true, 5, null, true, 9000).log)
+    }
+
+    @Test fun rearDualReleasedWhileAsleepGetsTheSleepingGrace() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, false, 0)
+        val wait = p.plan(true, 2, null, false, 100)
+        assertEquals("closed while asleep: waiting for system", wait.log)
+        assertEquals(1100L, p.closedDeadline)
+        assertEquals(REQUEST_CLOSED_AND_RELOCK, p.plan(true, 2, null, false, 1100).action)
+    }
+
+    @Test fun otherForeignStateGetsOneClosedRequestPerClosure() {
+        val p = OverridePlanner()
+        p.plan(false, 3, null, true, 0)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 4, null, true, 100).action)
+        assertEquals(NONE, p.plan(true, null, 0, true, 200).action)
+        val yielded = p.plan(true, 4, null, true, 300)
+        assertEquals(NONE, yielded.action)
+        assertEquals("another app holds device state 4, no request", yielded.log)
+        assertEquals(NONE, p.plan(true, 4, null, true, 2000).action)
+        p.plan(false, 4, null, true, 3000)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 4, null, true, 4000).action)
+    }
+
+    @Test fun otherForeignStateReplacingOwnRequestIsAnsweredOnceAndBusyGateDoesNotCount() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 4, null, true, 100, requestsAllowed = false).action)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 4, null, true, 101).action)
+        assertEquals(NONE, p.plan(true, 4, null, true, 102).action)
+    }
+
 }

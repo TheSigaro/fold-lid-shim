@@ -44,6 +44,52 @@ class ConfirmButtonPickerTest {
             assertNull(ConfirmButtonPicker.pick(nodes + ConfirmButtonPicker.Node("android.widget.Button", "", null, true)))
         }
     }
+    // The tree that SM-F966B shows when CLOSED is requested on a device its sensor reports closed.
+    private fun unfoldPrompt(cancel: String = "Отмена") = listOf(
+        ConfirmButtonPicker.Node("android.widget.FrameLayout", null, null, false),
+        ConfirmButtonPicker.Node("android.widget.ScrollView", null, null, false),
+        ConfirmButtonPicker.Node("android.widget.TextView", "Разложите телефон",
+            "com.android.systemui:id/rear_display_title_text_view", false),
+        ConfirmButtonPicker.Node("android.widget.TextView",
+            "Используйте основную камеру, чтобы делать снимки с более высоким разрешением.", null, false),
+        ConfirmButtonPicker.Node("android.widget.ScrollView", null, "android:id/buttonPanel", false),
+        ConfirmButtonPicker.Node("android.widget.Button", cancel, "android:id/button2", true)
+    )
+
+    @Test fun unfoldPromptHasNothingToConfirmAndIsDeclinedByItsOnlyButton() {
+        for (cancel in listOf("Отмена", "Cancel", "Скасувати")) {
+            assertNull(ConfirmButtonPicker.pick(unfoldPrompt(cancel)))
+            assertEquals(5, ConfirmButtonPicker.pickUnfoldCancel(unfoldPrompt(cancel)))
+        }
+    }
+    @Test fun dialogWithAConfirmButtonIsNeverDeclined() {
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(tree()))
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(tree(true)))
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(tree(buttonId = null)))
+    }
+    @Test fun singleCancelWithoutTheRearDisplayTitleIsLeftAlone() {
+        val nodes = unfoldPrompt().toMutableList()
+        nodes[2] = nodes[2].copy(viewId = null)
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(nodes))
+    }
+    @Test fun singleButtonThatIsNotTheNegativeOneIsConfirmedNotDeclined() {
+        val nodes = unfoldPrompt().toMutableList()
+        nodes[5] = nodes[5].copy(text = "Переключиться на другой экран", viewId = "android:id/button1")
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(nodes))
+        assertEquals(5, ConfirmButtonPicker.pick(nodes))
+    }
+    @Test fun confirmButtonWithoutTextIsNotTheUnfoldPrompt() {
+        val nodes = tree().toMutableList()
+        nodes[6] = nodes[6].copy(text = "")
+        assertNull(ConfirmButtonPicker.pickUnfoldCancel(nodes))
+        assertEquals(6, ConfirmButtonPicker.pick(nodes))
+    }
+    @Test fun negativeButtonIsNeverPickedAsConfirmationInAnyLanguage() {
+        // A second clickable text makes the tree differ from the known unfold prompt.
+        val nodes = unfoldPrompt("Скасувати").toMutableList()
+        nodes[3] = nodes[3].copy(clickable = true)
+        assertNotEquals(5, ConfirmButtonPicker.pick(nodes) ?: -1)
+    }
     @Test fun legacyWrapperClickableText() {
         assertEquals(1, ConfirmButtonPicker.pick(listOf(
             ConfirmButtonPicker.Node("com.android.systemui.reardisplay.RearDisplayEducationLottieViewWrapper", null, null, false),

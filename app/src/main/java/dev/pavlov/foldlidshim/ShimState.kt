@@ -26,6 +26,8 @@ object ShimState {
     @Volatile var directTentSeenAt: Long? = null
     @Volatile var directConfirmationPending = false
     @Volatile var directRequestGeneration = 0L
+    /** Generation of the last request that the system answered with the unfold prompt. */
+    @Volatile var directUnfoldPromptGeneration = 0L
     @Volatile var hallDiagnosis = HallDiagnosis.Result.UNKNOWN
     @Volatile var decision: String = "Служба не запущена"
     @Volatile var angle: Float? = null

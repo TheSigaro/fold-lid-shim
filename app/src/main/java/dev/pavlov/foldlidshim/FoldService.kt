@@ -179,19 +179,31 @@ class FoldService : Service() {
     private var directReady = false
     private var motion = DirectMotion()
     private var manualOpenGeneration = DirectStateController.manualOpenGeneration
+    private var unfoldPromptGeneration = ShimState.directUnfoldPromptGeneration
     private val cancelRetry = CancelRetry()
     private var stopAfterCancel = false
     private var recoveryNeeded = true
     private var recoveryPending = false
     private var lastSensorZone: Int? = null
     private val retryCancel = Runnable { evaluateDirect(); publish(force = true) }
+    // The system showed the unfold prompt: it sees the device folded, CLOSED is the sensor's.
+    private fun noteUnfoldPrompt() {
+        val generation = ShimState.directUnfoldPromptGeneration
+        if (unfoldPromptGeneration == generation) return
+        unfoldPromptGeneration = generation
+        overridePlanner.sensorHoldsClosed()
+    }
     private fun evaluateDirect() {
         if (stopping || !directReady) return
         val now = SystemClock.elapsedRealtime()
+        // The request state is read before the word about the prompt: the prompt is declined
+        // before its request ends, so an end that is seen here always comes with that word.
+        val ownAtStart = DirectStateController.requestedState
+        noteUnfoldPrompt()
         // The TENT time is read after the state: the callback writes them in that order.
         val systemOpened = overridePlanner.observeSystem(
             ShimState.directBaseState ?: ShimState.directUnrequestedState,
-            DirectStateController.requestedState, now, ShimState.directTentSeenAt)
+            ownAtStart, now, ShimState.directTentSeenAt)
         if (systemOpened && pendingAction == StateActivity.ACTION_CLOSED) clearPendingAction()
         DirectStateController.closedSentAt?.let {
             if (bounceRequestAt != it) { bounceRequestAt = it; hingeBounce.requested(it) }
@@ -251,9 +263,11 @@ class FoldService : Service() {
             if (pendingAction == StateActivity.ACTION_OPEN) clearPendingAction()
         }
         sleepPolicy.desired(desiredClosed, power.isInteractive, owns)
+        val ownNow = DirectStateController.requestedState
+        noteUnfoldPrompt()
         val plan = overridePlanner.plan(desiredClosed,
             ShimState.directBaseState ?: ShimState.directUnrequestedState,
-            DirectStateController.requestedState, power.isInteractive, now,
+            ownNow, power.isInteractive, now,
             openZone = angle >= open, recoveryPending = recoveryPending || recoveryNeeded,
             requestsAllowed = pendingAction == null && !stopAfterCancel,
             openedZone = (realHingeAngle ?: lastAngle)?.let { it >= open } == true,
@@ -355,8 +369,10 @@ class FoldService : Service() {
             .apply { setReferenceCounted(false) }
         DirectStateController.onCanceled = { generation, at, interactive ->
             val wasClosed = DirectStateController.hasClosedRequest
+            // The own decline of the unfold prompt is not a cancellation by sleep.
+            val declined = generation == ShimState.directUnfoldPromptGeneration
             handler.post {
-                if (!stopping && wasClosed &&
+                if (!stopping && wasClosed && !declined &&
                     sleepPolicy.canceled(at, interactive)) {
                     Timeline.event("sleep cancel generation=$generation")
                     if (pendingAction == StateActivity.ACTION_CLOSED) clearPendingAction()

@@ -12,6 +12,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 class FoldConfirmAccessibilityService : AccessibilityService() {
     private var clickedDialog: Pair<Long, Int>? = null
+    // The cancel button of an unfold prompt that was seen before the system reported CLOSED.
+    private var waitingPrompt: Triple<AccessibilityNodeInfo, Long, Int>? = null
+    // State callbacks arrive on the main thread, as accessibility events do.
+    private val stateListener: (Int?) -> Unit = { state ->
+        val prompt = waitingPrompt
+        // A prompt whose window is gone is forgotten, a click that failed is tried again.
+        if (state == 0 && prompt != null && (!prompt.first.refresh() ||
+                decline(prompt.first, prompt.second, prompt.third))) waitingPrompt = null
+    }
 
     private fun allowed(): Boolean = ShimState.serviceRunning && Prefs.isEnabled(this) &&
         ShimState.directConfirmationPending
@@ -55,8 +64,39 @@ class FoldConfirmAccessibilityService : AccessibilityService() {
                 "className=${it.className} viewIdResourceName=${it.viewId} text=${it.text}"
             })
         }
+        val cancel = ConfirmButtonPicker.pickUnfoldCancel(descriptions)
+        if (cancel != null) {
+            // Declined only when CLOSED is already there: the cancel then loses nothing.
+            val state = ShimState.directCurrentState
+            if (state == 0) decline(nodes[cancel], generation, root.windowId)
+            else if (waitingPrompt?.let { it.second == generation && it.third == root.windowId } != true) {
+                // The prompt can come ahead of the state that explains it.
+                waitingPrompt = Triple(nodes[cancel], generation, root.windowId)
+                Timeline.event("rear display dialog asks to unfold, system state=$state: " +
+                    "left alone generation=$generation")
+            }
+            return
+        }
         val index = ConfirmButtonPicker.pick(descriptions) ?: return
         click(nodes[index], generation, root.windowId)
+    }
+
+    /**
+     * The system sees the device folded: the request would wait for the unfold and switch
+     * the screen back to the cover one right then.
+     */
+    private fun decline(button: AccessibilityNodeInfo, generation: Long, windowId: Int): Boolean {
+        val key = generation to windowId
+        if (clickedDialog == key) return true
+        if (!allowed() || generation != ShimState.directRequestGeneration) return true
+        Timeline.event("rear display dialog asks to unfold generation=$generation window=$windowId")
+        // False only when the click itself failed and is worth another try.
+        if (!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
+        clickedDialog = key
+        waitingPrompt = null
+        ShimState.directUnfoldPromptGeneration = generation
+        Timeline.event("rear display cancel click generation=$generation")
+        return true
     }
 
     private fun click(button: AccessibilityNodeInfo, generation: Long, windowId: Int) {
@@ -66,6 +106,8 @@ class FoldConfirmAccessibilityService : AccessibilityService() {
         Timeline.event("rear display dialog seen generation=$generation window=$windowId")
         if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             clickedDialog = key
+            // A dialog that was confirmed is no unfold prompt whatever it looked like before.
+            waitingPrompt = null
             Timeline.event("rear display confirm click generation=$generation")
         }
     }
@@ -73,17 +115,20 @@ class FoldConfirmAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        ShimState.addStateListener(stateListener)
         Timeline.event("accessibility connected")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (instance === this) instance = null
+        ShimState.removeStateListener(stateListener)
         Timeline.event("accessibility unbound")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        ShimState.removeStateListener(stateListener)
         Timeline.event("accessibility destroyed")
         super.onDestroy()
     }

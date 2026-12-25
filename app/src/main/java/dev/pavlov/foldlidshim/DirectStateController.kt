@@ -339,6 +339,13 @@ object DirectStateController {
                                 "system state=${ShimState.directCurrentState}")
                             onCanceled?.invoke(requestGeneration, SystemClock.elapsedRealtime(),
                                 applicationPower?.isInteractive == true)
+                            // A request of a sleeping phone turned the screen on. Declined at
+                            // the unfold prompt, it must still put the phone back to sleep.
+                            if (relockGeneration == requestGeneration &&
+                                ShimState.directUnfoldPromptGeneration == requestGeneration) {
+                                Timeline.event(if (FoldConfirmAccessibilityService.lockScreen())
+                                    "relock after unfold prompt" else "lock unavailable")
+                            }
                             relockGeneration = null
                             requestedState = null
                             hasRequest = false

@@ -35,33 +35,48 @@ class OverridePlanner {
      * callback time of the last TENT.
      */
     fun observeSystem(systemState: Int?, ownState: Int?, now: Long, tentSeenAtMs: Long? = null): Boolean {
-        if (previousOwnState == null && ownState != null) ownStartedAtMs = now
+        var previous = previousSystemState
+        if (previousOwnState == null && ownState != null) {
+            ownStartedAtMs = now
+            declinedOwn = false
+        }
         if (previousOwnState != null && ownState == null) {
-            ownEndedAtMs = now
-            // A working lid sensor takes CLOSED over within a second of the fold. An own
-            // request that lasted longer and was then taken away while the phone stayed
-            // folded proves that CLOSED in this closure never comes from the sensor.
-            val started = ownStartedAtMs
-            if (previousOwnState == 0 && started != null && now - started >= HALL_MISSED_MS) {
-                distrust()
-                if (previousClosed == true) hallMissed = true
+            if (declinedOwn) {
+                // A declined request never held CLOSED: nothing settles after it, and the
+                // system was CLOSED on its own all the time the request waited.
+                declinedOwn = false
+                if (previous == null) previous = 0
+            } else {
+                ownEndedAtMs = now
+                // A working lid sensor takes CLOSED over within a second of the fold. An own
+                // request that lasted longer and was then taken away while the phone stayed
+                // folded proves that CLOSED in this closure never comes from the sensor.
+                val started = ownStartedAtMs
+                if (previousOwnState == 0 && started != null && now - started >= HALL_MISSED_MS) {
+                    distrust()
+                    if (previousClosed == true) hallMissed = true
+                }
+                if (started != null && now - started > TAKEOVER_LASTED_MS) takeoverAttempts = 0
             }
-            if (started != null && now - started > TAKEOVER_LASTED_MS) takeoverAttempts = 0
         }
         previousOwnState = ownState
         val ownEndSettling = ownEndedAtMs?.let { now - it <= OWN_END_SETTLE_MS } == true
-        val previous = previousSystemState
         // CLOSED held by another app is not the lid sensor: when it ends, the phone is still
         // folded. It is recognised by the display mode of that app right before it.
         val foreignRelease = foreignClosed || hallMissed
         foreignClosed = ownState == null && systemState == 0 &&
             (foreignClosed || (previous != null && previous !in 0..3))
-        val opened = previous == 0 && systemState != null && systemState in 1..3 &&
-            ownState == null && !ownEndSettling && !foreignRelease
-        if (previous == 0 && systemState != null && systemState != 0) {
-            leftZeroViaTent = systemState == 1 || (tentSeenAtMs != null &&
-                previousObservedAtMs?.let { tentSeenAtMs >= it } == true)
-        }
+        val leftZero = previous == 0 && systemState != null && systemState != 0
+        val viaTent = leftZero && (systemState == 1 || (tentSeenAtMs != null &&
+            previousObservedAtMs?.let { tentSeenAtMs >= it } == true))
+        // Only the lid sensor leaves CLOSED through TENT: such an end is a real opening even
+        // when CLOSED was taken for another app's.
+        val opened = leftZero && systemState != null && systemState in 1..3 &&
+            ownState == null && !ownEndSettling && (!foreignRelease || viaTent)
+        // In that case the hinge still has to confirm it, or the opening is undone.
+        if (leftZero) leftZeroViaTent = viaTent && !foreignRelease
+        // The sensor has shown itself: CLOSED that comes back is its own again.
+        if (opened && viaTent) hallMissed = false
         previousObservedAtMs = now
         previousSystemState = systemState
         if (opened) {
@@ -81,6 +96,27 @@ class OverridePlanner {
         hallTrusted = false
         sensorLagMs = null
     }
+
+    /**
+     * The system answered an own request with the unfold prompt: it sees the device folded,
+     * so CLOSED without an own request is the lid sensor's and there is nothing to take over.
+     */
+    fun sensorHoldsClosed() {
+        hallMissed = false
+        foreignClosed = false
+        // A decision that came back under the declined request found CLOSED already there:
+        // the time since it is not the lag of the sensor.
+        val started = ownStartedAtMs
+        if (started != null && closedSinceMs?.let { it >= started } == true) closedSinceMs = null
+        // The declined request never held CLOSED: neither its lifetime nor its end says
+        // anything about the sensor.
+        ownStartedAtMs = null
+        ownEndedAtMs = null
+        declinedOwn = previousOwnState != null
+    }
+
+    // The request that is still seen as own was answered with the unfold prompt.
+    private var declinedOwn = false
 
     private var previousClosed: Boolean? = null
     private var ownStartedAtMs: Long? = null

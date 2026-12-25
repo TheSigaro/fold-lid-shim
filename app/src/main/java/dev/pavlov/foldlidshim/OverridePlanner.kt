@@ -77,6 +77,10 @@ class OverridePlanner {
         if (leftZero) leftZeroViaTent = viaTent && !foreignRelease
         // The sensor has shown itself: CLOSED that comes back is its own again.
         if (opened && viaTent) hallMissed = false
+        // CLOSED that was taken for another app's ended on its own. The system can skip TENT
+        // in a real opening, and only the hinge then tells the two apart.
+        if (leftZero && !opened && systemState != null && systemState in 1..3 &&
+            ownState == null && !ownEndSettling && foreignRelease) foreignEndAtMs = now
         previousObservedAtMs = now
         previousSystemState = systemState
         if (opened) {
@@ -117,6 +121,8 @@ class OverridePlanner {
 
     // The request that is still seen as own was answered with the unfold prompt.
     private var declinedOwn = false
+    // When CLOSED that was taken for another app's ended without TENT.
+    private var foreignEndAtMs: Long? = null
 
     private var previousClosed: Boolean? = null
     private var ownStartedAtMs: Long? = null
@@ -149,6 +155,7 @@ class OverridePlanner {
             foreignAttempted = false
             takeoverAttempts = 0
             hallMissed = false
+            foreignEndAtMs = null
             if (closed) {
                 // A closure that starts with the system already CLOSED says nothing about
                 // how fast the sensor is: the last measurement stays.
@@ -173,8 +180,17 @@ class OverridePlanner {
         val takeover = closed && interactive && ownState == null && systemState == 0 &&
             (foreignClosed || hallMissed) && takeoverAttempts < 2
         openedDeadline = null
+        // A real opening is confirmed by the hinge within half a second. Until then CLOSED
+        // that ended on its own is not asked for again, whether or not the phone woke up.
+        if (ownState != null || systemState == 0) {
+            // The deadline of this wait must not pass on to another one.
+            foreignEndAtMs?.let { if (closedDeadline == it + FOREIGN_END_GRACE_MS) closedDeadline = null }
+            foreignEndAtMs = null
+        }
+        val foreignEndUntil = foreignEndAtMs?.plus(FOREIGN_END_GRACE_MS)
+        val foreignEndWait = closed && foreignEndUntil != null && now < foreignEndUntil
         // With the screen on only a sensor that worked last time is waited for.
-        val waiting = takeover || (systemState != 0 &&
+        val waiting = takeover || foreignEndWait || (systemState != 0 &&
             (!interactive || (hallTrusted && !foreignState)))
         if (!closed || ownState != null || staleClosed || foreign || !waiting) closedDeadline = null
         // The hinge confirms a real opening within a fraction of a second. Without it the
@@ -214,6 +230,12 @@ class OverridePlanner {
                     falseOpenSinceMs = null
                 }
                 falseOpen = true
+            }
+            if (foreignEndWait && !falseOpen) {
+                val log = if (closedDeadline != foreignEndUntil)
+                    "CLOSED ended on its own: waiting for the hinge" else null
+                closedDeadline = foreignEndUntil
+                return Decision(log = log)
             }
             // A sensor that closed the device in time is given time to do it again: a
             // request that arrives together with it stalls the cover screen for two seconds.
@@ -282,6 +304,7 @@ class OverridePlanner {
         const val AWAKE_CLOSED_GRACE_MS = 1500L
         const val TRUST_LAG_MS = 1200L
         const val FALSE_OPEN_MS = 2000L
+        const val FOREIGN_END_GRACE_MS = 1000L
         const val FALSE_OPEN_LOG = "system left CLOSED but the hinge stayed closed: request CLOSED"
         const val TAKEOVER_GRACE_MS = 1000L
         const val TAKEOVER_LASTED_MS = 3000L

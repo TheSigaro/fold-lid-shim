@@ -462,7 +462,15 @@ class OverridePlannerTest {
         p.plan(true, 0, null, false, 100)
         // Sleep cancelled the other app's request and the system woke on the inner screen.
         assertFalse(p.observeSystem(3, null, 30_000))
-        val close = p.plan(true, 3, null, true, 30_000)
+        // The hinge gets a second to say that this was a real opening after all.
+        val wait = p.plan(true, 3, null, true, 30_000)
+        assertEquals(NONE, wait.action)
+        assertEquals("CLOSED ended on its own: waiting for the hinge", wait.log)
+        assertEquals(31_000L, p.closedDeadline)
+        val still = p.plan(true, 3, null, true, 30_999)
+        assertEquals(NONE, still.action)
+        assertNull(still.log)
+        val close = p.plan(true, 3, null, true, 31_000)
         assertEquals(REQUEST_CLOSED, close.action)
         assertNull(close.log)
     }
@@ -474,7 +482,58 @@ class OverridePlannerTest {
         assertEquals("another app holds CLOSED: waiting to take over",
             p.plan(true, 0, null, true, 60_000).log)
         assertFalse(p.observeSystem(3, null, 60_500))
-        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 60_500).action)
+        assertEquals(NONE, p.plan(true, 3, null, true, 60_500).action)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 61_500).action)
+    }
+
+    @Test fun openingFromSleepThatSkipsTentIsLeftToTheHinge() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0, closedEvidenceMs = 0)
+        // The system took the own request away while the phone slept: CLOSED looks foreign.
+        p.plan(true, 0, null, false, 32_000, closedEvidenceMs = 0)
+        // The phone is unfolded and the system commits HALF_OPENED right away, without TENT.
+        assertFalse(p.observeSystem(2, null, 60_000))
+        val wait = p.plan(true, 2, null, false, 60_001, closedEvidenceMs = 0)
+        assertEquals(NONE, wait.action)
+        assertEquals("CLOSED ended on its own: waiting for the hinge", wait.log)
+        assertEquals(61_000L, p.closedDeadline)
+        // The firmware wakes the phone: the wait is neither cut short nor started again.
+        val awake = p.plan(true, 2, null, true, 60_082, closedEvidenceMs = 0)
+        assertEquals(NONE, awake.action)
+        assertNull(awake.log)
+        assertEquals(61_000L, p.closedDeadline)
+        // The hinge reports the opening 365 ms after the state: nothing is requested.
+        assertEquals(NONE, p.plan(false, 2, null, true, 60_365).action)
+        assertEquals(NONE, p.plan(false, 3, null, true, 60_387).action)
+        assertNull(p.closedDeadline)
+    }
+
+    @Test fun closedThatEndedWhileAsleepIsRequestedWithRelockAfterTheSameGrace() {
+        val p = OverridePlanner()
+        p.plan(true, 5, null, true, 0)
+        p.plan(true, 0, null, false, 100)
+        assertFalse(p.observeSystem(3, null, 30_000))
+        assertEquals("CLOSED ended on its own: waiting for the hinge",
+            p.plan(true, 3, null, false, 30_000).log)
+        assertEquals(NONE, p.plan(true, 3, null, false, 30_999).action)
+        val close = p.plan(true, 3, null, false, 31_000)
+        assertEquals(REQUEST_CLOSED_AND_RELOCK, close.action)
+        assertEquals("closed while asleep: request CLOSED", close.log)
+    }
+
+    @Test fun hingeGraceIsNotPassedOnToATakeover() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        p.plan(true, 0, null, false, 32_000)
+        // The phone is lifted open for a moment and shut again.
+        assertFalse(p.observeSystem(2, null, 60_000))
+        p.plan(true, 2, null, true, 60_000)
+        assertEquals(61_000L, p.closedDeadline)
+        val back = p.plan(true, 0, null, true, 60_700)
+        assertEquals("another app holds CLOSED: waiting to take over", back.log)
+        assertEquals(61_700L, p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 0, null, true, 61_000).action)
+        assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, 61_700).action)
     }
 
     @Test fun unfoldPromptEndsTheTakeoverOfClosedThatTheSensorHolds() {

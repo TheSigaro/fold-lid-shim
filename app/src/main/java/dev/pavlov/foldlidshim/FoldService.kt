@@ -280,6 +280,8 @@ class FoldService : Service() {
         handler.removeCallbacks(closedTimeout)
         overridePlanner.closedDeadline?.takeIf { it > now }?.let {
             handler.postDelayed(closedTimeout, (it - now).coerceAtLeast(1L))
+            // The timer does not run in deep sleep: a sleeping phone stays awake for it.
+            if (!power.isInteractive) holdWakeLock?.acquire(it - now + HOLD_WAKE_MARGIN_MS)
         }
         overridePlanner.falseOpenDeadline?.takeIf { it > now }?.let {
             handler.postDelayed(closedTimeout, (it - now).coerceAtLeast(1L))

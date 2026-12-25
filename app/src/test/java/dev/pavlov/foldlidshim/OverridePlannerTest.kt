@@ -119,9 +119,11 @@ class OverridePlannerTest {
                 assertEquals(NONE, stale.action)
                 assertNull(stale.log)
                 assertNull(p.closedDeadline)
+                assertEquals(if (system == 1) null else 2100L, p.falseOpenDeadline)
             }
             assertEquals(REQUEST_CLOSED, p.plan(true, system, null, true, 300,
                 closedEvidenceMs = 201).action)
+            assertNull(p.falseOpenDeadline)
         }
     }
 
@@ -309,7 +311,9 @@ class OverridePlannerTest {
                 assertEquals(NONE, stale.action)
                 assertNull(stale.log)
             }
-            assertEquals(REQUEST_CLOSED, p.plan(true, system, null, true, 353,
+            assertEquals("closed while awake: waiting for the lid sensor",
+                p.plan(true, system, null, true, 353, closedEvidenceMs = 352).log)
+            assertEquals(REQUEST_CLOSED, p.plan(true, system, null, true, 1853,
                 closedEvidenceMs = 352).action)
         }
     }
@@ -527,4 +531,343 @@ class OverridePlannerTest {
             p.plan(true, 0, null, true, 62_000).log)
     }
 
+    private fun trusted(): OverridePlanner {
+        val p = OverridePlanner()
+        p.plan(true, 3, null, true, 0, closedEvidenceMs = 0)
+        p.plan(true, null, 0, true, 100, closedEvidenceMs = 0)
+        // The lid sensor took CLOSED over 500 ms after the fold and opened the device itself.
+        p.plan(true, 0, null, true, 500, closedEvidenceMs = 0)
+        p.plan(false, 1, null, true, 1000)
+        p.plan(false, 3, null, true, 1300)
+        return p
+    }
+
+    @Test fun foldWaitsForALidSensorThatOpenedTheDeviceOnItsOwn() {
+        val p = trusted()
+        val wait = p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        assertEquals(NONE, wait.action)
+        assertEquals("closed while awake: waiting for the lid sensor", wait.log)
+        assertEquals(6500L, p.closedDeadline)
+        assertNull(p.plan(true, 2, null, true, 5300, closedEvidenceMs = 5000).log)
+        // The sensor closed the device 600 ms after the decision: nothing is requested.
+        val hall = p.plan(true, 0, null, true, 5600, closedEvidenceMs = 5000)
+        assertEquals(NONE, hall.action)
+        assertEquals("system already CLOSED, no request", hall.log)
+        assertNull(p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 0, null, true, 6000, closedEvidenceMs = 5000).action)
+    }
+
+    @Test fun trustedLidSensorThatDoesNotCloseGetsTheRequestAfterTheGraceAndNoSecondWait() {
+        val p = trusted()
+        p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        assertEquals(NONE, p.plan(true, 3, null, true, 6499, closedEvidenceMs = 5000).action)
+        val request = p.plan(true, 3, null, true, 6500, closedEvidenceMs = 5000)
+        assertEquals(REQUEST_CLOSED, request.action)
+        assertEquals("lid sensor did not close: request CLOSED", request.log)
+        p.plan(true, null, 0, true, 6600, closedEvidenceMs = 5000)
+        assertEquals(CANCEL, p.plan(false, null, 0, true, 9000).action)
+        p.plan(false, 3, null, true, 9100)
+        // The sensor is stuck: the next fold is requested at once.
+        val next = p.plan(true, 3, null, true, 12_000, closedEvidenceMs = 12_000)
+        assertEquals(REQUEST_CLOSED, next.action)
+        assertNull(next.log)
+    }
+
+    @Test fun openingThatTheHingeNeverConfirmsIsUndoneAfterTwoSeconds() {
+        for (system in 2..3) {
+            val p = OverridePlanner()
+            p.plan(true, 0, null, false, 0, closedEvidenceMs = 0)
+            // The lid sensor reported an opening and the system woke the folded phone.
+            assertTrue(p.observeSystem(system, null, 10_000))
+            assertEquals("system left CLOSED, decision reset",
+                p.plan(true, system, null, true, 10_000, closedEvidenceMs = 0).log)
+            assertEquals(12_000L, p.falseOpenDeadline)
+            assertNull(p.closedDeadline)
+            assertEquals(NONE, p.plan(true, system, null, true, 11_999, closedEvidenceMs = 0).action)
+            val close = p.plan(true, system, null, true, 12_000, closedEvidenceMs = 0)
+            assertEquals(REQUEST_CLOSED, close.action)
+            assertEquals(OverridePlanner.FALSE_OPEN_LOG, close.log)
+            assertNull(p.falseOpenDeadline)
+            assertNull(p.systemOpenedAtMs)
+            p.plan(true, null, 0, true, 12_100, closedEvidenceMs = 0)
+            assertEquals(CANCEL, p.plan(false, null, 0, true, 20_000).action)
+            p.plan(false, system, null, true, 20_100)
+            // The sensor is no longer trusted: the next fold is requested at once.
+            assertEquals(REQUEST_CLOSED,
+                p.plan(true, system, null, true, 25_000, closedEvidenceMs = 25_000).action)
+        }
+    }
+
+    @Test fun openingThroughTentOrEndingInTentIsLeftAlone() {
+        val through = OverridePlanner()
+        through.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        through.plan(true, 1, null, true, 10_000, closedEvidenceMs = 0)
+        for (t in listOf(10_200L, 12_000L, 60_000L)) {
+            assertEquals(NONE, through.plan(true, 2, null, true, t, closedEvidenceMs = 0).action)
+            assertNull(through.falseOpenDeadline)
+            assertNull(through.closedDeadline)
+        }
+        val back = OverridePlanner()
+        back.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        back.plan(true, 2, null, true, 10_000, closedEvidenceMs = 0)
+        back.plan(true, 1, null, true, 10_300, closedEvidenceMs = 0)
+        assertNull(back.falseOpenDeadline)
+        assertEquals(NONE, back.plan(true, 1, null, true, 12_000, closedEvidenceMs = 0).action)
+    }
+
+    @Test fun hingeConfirmationInTimeLeavesTheOpeningAlone() {
+        val p = trusted()
+        p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        p.plan(true, 0, null, true, 5500, closedEvidenceMs = 5000)
+        p.plan(true, 3, null, true, 10_000, closedEvidenceMs = 5000)
+        assertEquals(12_000L, p.falseOpenDeadline)
+        assertEquals(NONE, p.plan(false, 3, null, true, 10_400, closedEvidenceMs = 5000).action)
+        assertNull(p.falseOpenDeadline)
+        assertEquals(NONE, p.plan(false, 3, null, true, 12_000, closedEvidenceMs = 5000).action)
+        // The sensor opened the device for real, so the next fold waits for it.
+        assertEquals("closed while awake: waiting for the lid sensor",
+            p.plan(true, 3, null, true, 20_000, closedEvidenceMs = 20_000).log)
+    }
+
+    @Test fun falseOpeningOfASleepingPhoneIsClosedWithRelock() {
+        val p = OverridePlanner()
+        p.plan(true, 0, null, false, 0, closedEvidenceMs = 0)
+        p.plan(true, 2, null, false, 10_000, closedEvidenceMs = 0)
+        assertEquals(NONE, p.plan(true, 2, null, false, 11_000, closedEvidenceMs = 0).action)
+        val close = p.plan(true, 2, null, false, 12_000, closedEvidenceMs = 0)
+        assertEquals(REQUEST_CLOSED_AND_RELOCK, close.action)
+        assertEquals(OverridePlanner.FALSE_OPEN_LOG, close.log)
+    }
+
+    @Test fun trustedGraceIsNotExtendedWhenThePhoneFallsAsleep() {
+        val p = trusted()
+        val wait = p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        assertEquals(NONE, wait.action)
+        assertEquals("closed while awake: waiting for the lid sensor", wait.log)
+        assertEquals(6500L, p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 3, null, false, 5400, closedEvidenceMs = 5000).action)
+        assertEquals(6500L, p.closedDeadline)
+        val request = p.plan(true, 3, null, false, 6500, closedEvidenceMs = 5000)
+        assertEquals(REQUEST_CLOSED_AND_RELOCK, request.action)
+        assertEquals("closed while asleep: request CLOSED", request.log)
+    }
+
+    @Test fun trustedGraceIsNeitherExtendedNorCutShortWhenTheUserWakesThePhone() {
+        val p = trusted()
+        val wait = p.plan(true, 3, null, false, 5000, closedEvidenceMs = 5000)
+        assertEquals(NONE, wait.action)
+        assertEquals("closed while asleep: waiting for system", wait.log)
+        assertEquals(6000L, p.closedDeadline)
+        assertEquals(NONE, p.plan(true, 3, null, true, 5200, closedEvidenceMs = 5000).action)
+        assertEquals(6000L, p.closedDeadline)
+        val request = p.plan(true, 3, null, true, 6000, closedEvidenceMs = 5000)
+        assertEquals(REQUEST_CLOSED, request.action)
+        assertEquals("lid sensor did not close: request CLOSED", request.log)
+    }
+
+    @Test fun ownClosedDropsTrustOnlyAfterTwoSeconds() {
+        for (lasted in listOf(1999L, 2000L)) {
+            val p = trusted()
+            p.plan(true, null, 0, true, 5000, closedEvidenceMs = 5000)
+            assertEquals(CANCEL, p.plan(false, null, 0, true, 5000 + lasted - 100).action)
+            p.plan(false, 3, null, true, 5000 + lasted)
+            val next = p.plan(true, 3, null, true, 9000, closedEvidenceMs = 9000)
+            if (lasted == 2000L) {
+                assertEquals(REQUEST_CLOSED, next.action)
+                assertNull(next.log)
+            } else {
+                assertEquals(NONE, next.action)
+                assertEquals("closed while awake: waiting for the lid sensor", next.log)
+            }
+        }
+    }
+
+    @Test fun sensorThatReplacedAShortOwnRequestAndThenOpenedIsTrusted() {
+        val p = OverridePlanner()
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 0, closedEvidenceMs = 0).action)
+        p.plan(true, null, 0, true, 100, closedEvidenceMs = 0)
+        // The lid sensor took CLOSED over 400 ms after the own request.
+        p.plan(true, 0, null, true, 500, closedEvidenceMs = 0)
+        p.plan(false, 1, null, true, 8000)
+        p.plan(false, 3, null, true, 8300)
+        val next = p.plan(true, 3, null, true, 9000, closedEvidenceMs = 9000)
+        assertEquals(NONE, next.action)
+        assertEquals("closed while awake: waiting for the lid sensor", next.log)
+    }
+
+    @Test fun endOfAnUnrecognisedForeignClosedIsUndoneAsAFalseOpening() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0, closedEvidenceMs = 0)
+        // Another app replaced the own CLOSED early: it looks like the lid sensor.
+        p.plan(true, 0, null, true, 1000, closedEvidenceMs = 0)
+        assertTrue(p.observeSystem(3, null, 30_000))
+        p.plan(true, 3, null, true, 30_000, closedEvidenceMs = 0)
+        assertEquals(32_000L, p.falseOpenDeadline)
+        val close = p.plan(true, 3, null, true, 32_000, closedEvidenceMs = 0)
+        assertEquals(REQUEST_CLOSED, close.action)
+        assertEquals(OverridePlanner.FALSE_OPEN_LOG, close.log)
+    }
+
+    @Test fun trustedSensorIsNotWaitedForInAnotherAppsDisplayMode() {
+        val p = trusted()
+        assertEquals(REQUEST_CLOSED, p.plan(true, 4, null, true, 5000, closedEvidenceMs = 5000).action)
+        assertNull(p.closedDeadline)
+    }
+
+    @Test fun takeoverOfForeignClosedKeepsItsOwnRuleWhenTheSensorIsTrusted() {
+        val p = trusted()
+        assertEquals("another app holds device state 5, no request",
+            p.plan(true, 5, null, true, 5000, closedEvidenceMs = 5000).log)
+        val wait = p.plan(true, 0, null, true, 5500, closedEvidenceMs = 5000)
+        assertEquals(NONE, wait.action)
+        assertEquals("another app holds CLOSED: waiting to take over", wait.log)
+        assertEquals(6500L, p.closedDeadline)
+        assertEquals(TAKE_OVER_CLOSED, p.plan(true, 0, null, true, 6500, closedEvidenceMs = 5000).action)
+    }
+
+    @Test fun openingWhileTheOwnRequestSettlesGivesNoTrust() {
+        val p = OverridePlanner()
+        p.plan(true, null, 0, true, 0)
+        assertFalse(p.observeSystem(0, null, 100))
+        p.plan(true, 0, null, true, 100)
+        assertFalse(p.observeSystem(2, null, 300))
+        val close = p.plan(true, 2, null, true, 300, closedEvidenceMs = 300)
+        assertEquals(REQUEST_CLOSED, close.action)
+        assertNull(close.log)
+    }
+
+    @Test fun falseOpeningClockRestartsAfterTheHingeConfirmedAnOpening() {
+        val p = OverridePlanner()
+        p.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        p.plan(true, 3, null, true, 10_000, closedEvidenceMs = 0)
+        p.plan(false, 3, null, true, 10_400, closedEvidenceMs = 0)
+        // Closed again without fresh evidence: the two seconds start anew.
+        assertEquals(NONE, p.plan(true, 3, null, true, 60_000, closedEvidenceMs = 0).action)
+        assertEquals(62_000L, p.falseOpenDeadline)
+        assertEquals(NONE, p.plan(true, 3, null, true, 61_999, closedEvidenceMs = 0).action)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 62_000, closedEvidenceMs = 0).action)
+    }
+
+    @Test fun falseOpeningThatDipsIntoTentRestartsTheClock() {
+        val p = OverridePlanner()
+        p.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        p.plan(true, 2, null, true, 10_000, closedEvidenceMs = 0)
+        p.plan(true, 1, null, true, 10_300, closedEvidenceMs = 0)
+        assertNull(p.falseOpenDeadline)
+        // Back on the inner screen: the two seconds count from here.
+        assertEquals(NONE, p.plan(true, 2, null, true, 150_000, closedEvidenceMs = 0).action)
+        assertEquals(152_000L, p.falseOpenDeadline)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 2, null, true, 152_000, closedEvidenceMs = 0).action)
+    }
+
+    @Test fun sensorThatClosesLaterThan1200MsIsNotWaitedFor() {
+        for (lag in listOf(1200L, 1201L)) {
+            val p = OverridePlanner()
+            assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 0, closedEvidenceMs = 0).action)
+            p.plan(true, null, 0, true, 100, closedEvidenceMs = 0)
+            p.plan(true, 0, null, true, lag, closedEvidenceMs = 0)
+            p.plan(false, 1, null, true, 8000)
+            p.plan(false, 3, null, true, 8300)
+            val next = p.plan(true, 3, null, true, 9000, closedEvidenceMs = 9000)
+            if (lag == 1200L) assertEquals("closed while awake: waiting for the lid sensor", next.log)
+            else assertEquals(REQUEST_CLOSED, next.action)
+        }
+    }
+
+    @Test fun sensorThatMissedTheGraceIsTrustedAgainOnlyAfterAFastClosure() {
+        val p = trusted()
+        p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 6500, closedEvidenceMs = 5000).action)
+        p.plan(true, null, 0, true, 6600, closedEvidenceMs = 5000)
+        // The sensor took CLOSED over 2000 ms after the fold: too slow to wait for.
+        p.plan(true, 0, null, true, 7000, closedEvidenceMs = 5000)
+        p.plan(false, 1, null, true, 9000)
+        p.plan(false, 3, null, true, 9300)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 12_000, closedEvidenceMs = 12_000).action)
+        p.plan(true, null, 0, true, 12_100, closedEvidenceMs = 12_000)
+        p.plan(true, 0, null, true, 12_400, closedEvidenceMs = 12_000)
+        p.plan(false, 1, null, true, 15_000)
+        p.plan(false, 3, null, true, 15_300)
+        assertEquals("closed while awake: waiting for the lid sensor",
+            p.plan(true, 3, null, true, 18_000, closedEvidenceMs = 18_000).log)
+    }
+
+    @Test fun lateStateAfterTheOwnCancelGivesNoTrustToAStuckSensor() {
+        val p = OverridePlanner()
+        p.plan(false, 3, null, true, 0)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 3, null, true, 1000, closedEvidenceMs = 1000).action)
+        p.plan(true, null, 0, true, 1100, closedEvidenceMs = 1000)
+        assertEquals(CANCEL, p.plan(false, null, 0, true, 50_000).action)
+        p.plan(false, 0, null, true, 50_050)
+        // The real state arrived 400 ms later, past the settling window.
+        assertTrue(p.observeSystem(3, null, 50_450))
+        p.plan(false, 3, null, true, 50_450)
+        val next = p.plan(true, 3, null, true, 60_000, closedEvidenceMs = 60_000)
+        assertEquals(REQUEST_CLOSED, next.action)
+        assertNull(next.log)
+    }
+
+    @Test fun tentReportedByTheCallbackCountsWhenTheWorkerMissedIt() {
+        val stale = OverridePlanner()
+        stale.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        // This TENT is older than the previous observation of CLOSED.
+        stale.plan(true, 0, null, true, 5000, closedEvidenceMs = 0, tentSeenAtMs = 4000)
+        stale.plan(true, 2, null, true, 10_000, closedEvidenceMs = 0, tentSeenAtMs = 4000)
+        assertEquals(12_000L, stale.falseOpenDeadline)
+        val missed = OverridePlanner()
+        missed.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        missed.plan(true, 2, null, true, 10_000, closedEvidenceMs = 0, tentSeenAtMs = 9900)
+        assertNull(missed.falseOpenDeadline)
+        assertEquals(NONE, missed.plan(true, 2, null, true, 12_000, closedEvidenceMs = 0,
+            tentSeenAtMs = 9900).action)
+    }
+
+    @Test fun falseOpeningVerdictWaitsForABusyActivityGate() {
+        val p = OverridePlanner()
+        p.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        p.plan(true, 3, null, true, 10_000, closedEvidenceMs = 0)
+        val busy = p.plan(true, 3, null, true, 12_000, closedEvidenceMs = 0, requestsAllowed = false)
+        assertEquals(REQUEST_CLOSED, busy.action)
+        assertEquals(10_000L, p.systemOpenedAtMs)
+        val sent = p.plan(true, 3, null, true, 12_100, closedEvidenceMs = 0)
+        assertEquals(REQUEST_CLOSED, sent.action)
+        assertEquals(OverridePlanner.FALSE_OPEN_LOG, sent.log)
+        assertNull(p.systemOpenedAtMs)
+    }
+
+    @Test fun closureThatStartsAlreadyClosedTellsNothingAboutTheSensor() {
+        val unknown = OverridePlanner()
+        unknown.plan(true, 0, null, true, 0, closedEvidenceMs = 0)
+        unknown.plan(false, 1, null, true, 1000)
+        unknown.plan(false, 3, null, true, 1300)
+        assertEquals(REQUEST_CLOSED,
+            unknown.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000).action)
+        val slow = OverridePlanner()
+        assertEquals(REQUEST_CLOSED, slow.plan(true, 3, null, true, 0, closedEvidenceMs = 0).action)
+        slow.plan(true, null, 0, true, 100, closedEvidenceMs = 0)
+        slow.plan(true, 0, null, true, 1500, closedEvidenceMs = 0)
+        // The decision flickered while the system stayed CLOSED: nothing new was measured.
+        slow.plan(false, 0, null, true, 5000, openZone = false)
+        slow.plan(true, 0, null, true, 5050, closedEvidenceMs = 5050)
+        slow.plan(false, 1, null, true, 60_000)
+        slow.plan(false, 3, null, true, 60_300)
+        assertEquals(REQUEST_CLOSED,
+            slow.plan(true, 3, null, true, 120_000, closedEvidenceMs = 120_000).action)
+    }
+
+    @Test fun measurementTakenBeforeAFalseOpeningDoesNotBringTheTrustBack() {
+        val p = trusted()
+        p.plan(true, 3, null, true, 5000, closedEvidenceMs = 5000)
+        p.plan(true, 0, null, true, 5600, closedEvidenceMs = 5000)
+        p.plan(true, 2, null, true, 100_000, closedEvidenceMs = 5000)
+        assertEquals(REQUEST_CLOSED, p.plan(true, 2, null, true, 102_000, closedEvidenceMs = 5000).action)
+        p.plan(true, null, 0, true, 102_200, closedEvidenceMs = 5000)
+        assertEquals(CANCEL, p.plan(false, null, 0, true, 300_000).action)
+        p.plan(false, 0, null, true, 300_050)
+        // The real state arrived past the settling window and counts as an opening.
+        assertTrue(p.observeSystem(3, null, 300_450))
+        p.plan(false, 3, null, true, 300_450)
+        assertEquals(REQUEST_CLOSED,
+            p.plan(true, 3, null, true, 310_000, closedEvidenceMs = 310_000).action)
+    }
 }

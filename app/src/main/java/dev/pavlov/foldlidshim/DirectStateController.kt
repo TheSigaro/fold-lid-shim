@@ -411,6 +411,8 @@ object DirectStateController {
                         else {
                             ShimState.directCurrentState = identifier
                             ShimState.directUnrequestedState = identifier.takeUnless { hasRequest }
+                            if (identifier == 1 && !hasRequest)
+                                ShimState.directTentSeenAt = SystemClock.elapsedRealtime()
                         }
                     }
                     Timeline.event(if (method.name == "onBaseStateChanged") "base state=$identifier" else "device state=$identifier")

@@ -188,9 +188,10 @@ class FoldService : Service() {
     private fun evaluateDirect() {
         if (stopping || !directReady) return
         val now = SystemClock.elapsedRealtime()
+        // The TENT time is read after the state: the callback writes them in that order.
         val systemOpened = overridePlanner.observeSystem(
             ShimState.directBaseState ?: ShimState.directUnrequestedState,
-            DirectStateController.requestedState, now)
+            DirectStateController.requestedState, now, ShimState.directTentSeenAt)
         if (systemOpened && pendingAction == StateActivity.ACTION_CLOSED) clearPendingAction()
         DirectStateController.closedSentAt?.let {
             if (bounceRequestAt != it) { bounceRequestAt = it; hingeBounce.requested(it) }
@@ -256,7 +257,8 @@ class FoldService : Service() {
             openZone = angle >= open, recoveryPending = recoveryPending || recoveryNeeded,
             requestsAllowed = pendingAction == null && !stopAfterCancel,
             openedZone = (realHingeAngle ?: lastAngle)?.let { it >= open } == true,
-            closedEvidenceMs = closedEvidenceMs, openConfirmed = openConfirmed)
+            closedEvidenceMs = closedEvidenceMs, openConfirmed = openConfirmed,
+            tentSeenAtMs = ShimState.directTentSeenAt)
         handler.removeCallbacks(openedTimeout)
         overridePlanner.openedDeadline?.let {
             handler.postDelayed(openedTimeout, (it - now).coerceAtLeast(1L))
@@ -264,6 +266,11 @@ class FoldService : Service() {
         handler.removeCallbacks(closedTimeout)
         overridePlanner.closedDeadline?.takeIf { it > now }?.let {
             handler.postDelayed(closedTimeout, (it - now).coerceAtLeast(1L))
+        }
+        overridePlanner.falseOpenDeadline?.takeIf { it > now }?.let {
+            handler.postDelayed(closedTimeout, (it - now).coerceAtLeast(1L))
+            // A sleeping phone must stay awake until the verdict on the opening.
+            if (!power.isInteractive) holdWakeLock?.acquire(it - now + HOLD_WAKE_MARGIN_MS)
         }
         if (plan.action == OverridePlanner.Action.WAKE && !stopAfterCancel && pendingAction == null) {
             plan.log?.let { Timeline.event(it) }
